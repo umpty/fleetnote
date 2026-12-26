@@ -1,16 +1,20 @@
 package main_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/umpty/fleetnote/internal/report"
 )
 
 // One program at a time: they all write their coverage to the same file, and two at once get in each other's way.
@@ -18,12 +22,102 @@ import (
 //nolint:gochecknoglobals // it guards a directory that all tests share
 var coverage sync.Mutex
 
-func TestAnswersArguments(t *testing.T) {
+// The stand-in for ssh. It takes the mark out of the script that it gets, and answers by the name of the host.
+const ssh = `#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+read -r mark
+mark=${mark#mark=}
+part() { printf '\n%s%s\n' "$mark" "$1"; }
+healthy() {
+  part '= login'
+  printf '1000\nops\n'
+  part '= system'
+  printf 'Linux\n6.12.1\n#1\nx86_64\n'
+  part '> release'
+  printf 'ID=debian\nVERSION_ID="13"\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n'
+  part '= clock'
+  date +%s
+  echo 1700000000
+  part '= memory'
+  printf 'MemTotal: 1000000\nMemAvailable: 500000\n'
+  part '= disks'
+  part '> local ext4 rw'
+  printf '/dev/sda1\n/\n4096 1000 500 400 100 90\n'
+}
+case "$2" in
+  good*) healthy; part '= end' ;;
+  old) healthy | sed 's/13/8/g'; part '= end' ;;
+  full) healthy | sed 's/500 400/50 0/'; part '= end' ;;
+  half) healthy; exit 255 ;;
+  cut) healthy ;;
+  slow) healthy; sleep 1000 ;;
+  silent) sleep 1000 ;;
+  strange) printf 'This account is \033[31mnot available.\n' ;;
+  bsd) part '= login'; printf '0\nroot\n'; part '= system'; echo FreeBSD; part '= end' ;;
+  key) echo 'Host key verification failed.' >&2; exit 255 ;;
+  changed) printf 'REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.\n' >&2; exit 255 ;;
+  refused) echo 'ops@x: Permission denied (publickey).' >&2; exit 255 ;;
+  *) echo "ssh: Could not resolve hostname $2" >&2; exit 255 ;;
+esac
+`
+
+const completions = "--completions"
+
+const good = "good"
+
+type result struct {
+	code           int
+	stdout, stderr string
+}
+
+type program struct {
+	path   string
+	folder string
+}
+
+func (p program) command(t *testing.T, arguments ...string) *exec.Cmd {
+	t.Helper()
+
+	command := exec.CommandContext(t.Context(), p.path, arguments...)
+	command.Env = append(os.Environ(),
+		"PATH="+p.folder+":/usr/bin:/bin",
+		"HOME="+p.folder, "XDG_CONFIG_HOME="+p.folder, "XDG_STATE_HOME="+p.folder)
+
+	return command
+}
+
+func (p program) run(t *testing.T, input string, arguments ...string) result {
+	t.Helper()
+
+	var stdout, stderr strings.Builder
+
+	command := p.command(t, arguments...)
+	command.Stdin = strings.NewReader(input)
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+
+	code := exitCode(t, run(command))
+
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+func (r result) expect(t *testing.T, code int, stdout, stderr string) {
+	t.Helper()
+
+	if r.code != code {
+		t.Errorf("exit code = %d, want %d, with %q", r.code, code, r.stderr)
+	}
+
+	expect(t, "stdout", r.stdout, stdout)
+	expect(t, "stderr", r.stderr, stderr)
+}
+
+func TestAnswersWithoutAServer(t *testing.T) {
 	t.Parallel()
 
 	const usage = "usage: fleetnote "
 
-	binary := build(t)
+	tool := build(t)
 
 	for _, test := range []struct {
 		name      string
@@ -32,29 +126,121 @@ func TestAnswersArguments(t *testing.T) {
 		stdout    string
 		stderr    string
 	}{
-		{name: "greeting", stdout: "hello, world\n"},
-		{name: "help", arguments: []string{"--help"}, stdout: usage},
-		{name: "short help", arguments: []string{"-h"}, stdout: usage},
+		{name: "help", arguments: []string{"--help"}, stdout: "3 the report is made, and a server was not read or in part"},
+		{name: "short help", arguments: []string{"web1", "-h"}, stdout: usage},
 		{name: "version", arguments: []string{"--version"}, stdout: "fleetnote "},
+		{name: "script", arguments: []string{"--show-script"}, stdout: "\nfleetnote < /dev/null\n"},
+		{name: "manual", arguments: []string{"--man"}, stdout: ".B \\-\\-ssh\\-config FILE\n"},
+		{name: "bash", arguments: []string{completions, "bash"}, stdout: "complete -o default -F _fleetnote fleetnote"},
+		{name: "zsh", arguments: []string{completions, "zsh"}, stdout: "#compdef fleetnote"},
+		{name: "fish", arguments: []string{completions, "fish"}, stdout: "complete -c fleetnote -l ssh-config"},
+		{name: "other shell", arguments: []string{completions, "tcsh"}, code: 2, stderr: `"tcsh" is not a shell`},
+		{name: "no server", code: 2, stderr: "no servers given: name them, or write a list in ~"},
 		{name: "unknown option", arguments: []string{"--unknown"}, code: 2, stderr: usage},
-		{name: "unexpected argument", arguments: []string{"unknown"}, code: 2, stderr: usage},
+		{name: "server that is an option", arguments: []string{"--", "-oProxyCommand=id"}, code: 2, stderr: "is not a name that ssh takes"},
+		{name: "timeout", arguments: []string{"--timeout", "10ms", good}, code: 2, stderr: "at least 1s"},
+		{name: "parallel", arguments: []string{"--parallel", "0", good}, code: 2, stderr: "1 to 256"},
+		{name: "color", arguments: []string{"--color", "red", good}, code: 2, stderr: "auto, always or never"},
+		{name: "list that is missing", arguments: []string{"--hosts", "/does/not/exist"}, code: 1, stderr: "list of servers: "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-
-			var stdout, stderr strings.Builder
-
-			command := exec.CommandContext(t.Context(), binary, test.arguments...)
-			command.Stdout = &stdout
-			command.Stderr = &stderr
-
-			if got := exitCode(t, run(command)); got != test.code {
-				t.Errorf("exit code = %d, want %d", got, test.code)
-			}
-
-			expect(t, "stdout", stdout.String(), test.stdout)
-			expect(t, "stderr", stderr.String(), test.stderr)
+			tool.run(t, "", test.arguments...).expect(t, test.code, test.stdout, test.stderr)
 		})
+	}
+}
+
+func TestReportsServers(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+
+	for _, test := range []struct {
+		server string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{good, 0, "  support       until 2030-06-30, by the LTS team from 2028-08-09\n  disk          / 56% of 3.9 MiB\n", ""},
+		{"old", 0, "  fault         support ended on 2020-06-30\n", ""},
+		{"full", 0, "  fault         / is 100% full\n", ""},
+		{"half", 3, "  in part       the connection was lost", "fleetnote: half: "},
+		{"cut", 3, "  in part       the answer broke off", "fleetnote: cut: "},
+		{"strange", 3, "It said: This account is <U+001B>[31mnot available.\n", "<U+001B>"},
+		{"bsd", 3, "only Linux is read: this is FreeBSD", "FreeBSD"},
+		{"key", 3, "ssh does not know its host key\n                connect once and compare the key: ssh key\n", "host key"},
+		{"changed", 3, "its host key is not the one that ssh knows", "host key"},
+		{"refused", 3, "the login was refused: ops@x: Permission denied (publickey).", "Permission denied"},
+		{"nowhere", 3, "no connection: ssh: Could not resolve hostname nowhere", "Could not resolve"},
+	} {
+		t.Run(test.server, func(t *testing.T) {
+			t.Parallel()
+			tool.run(t, "", test.server).expect(t, test.code, test.stdout, test.stderr)
+		})
+	}
+}
+
+func TestOneSlowServerDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
+
+	got := build(t).run(t, "", "slow", good, "silent", "good2", "--timeout", "3s", "--json")
+	got.expect(t, 3, "", "fleetnote: silent: no answer in 3 seconds\n")
+
+	var made report.Report
+	if err := json.Unmarshal([]byte(got.stdout), &made); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+
+	for i, name := range []string{"slow", good, "silent", "good2"} {
+		one := made.Servers[i]
+		if one.Name != name || one.Reached != (name != "silent") {
+			t.Errorf("server %d = %s, reached %v, want %s", i, one.Name, one.Reached, name)
+		}
+	}
+}
+
+func TestReadsTheListOfServers(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	tool.run(t, "good\ngood2\ngood\n", "--hosts", "-").expect(t, 0, "2 servers\n", "")
+	tool.run(t, "# nothing\n", "--hosts", "-").expect(t, 2, "", "no servers given")
+	tool.run(t, "good port=22\n", "--hosts", "-").expect(t, 1, "", "line 1: \"port=22\" is not a setting")
+
+	folder := filepath.Join(tool.folder, "fleetnote")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatalf("make %s: %v", folder, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(folder, "hosts"), []byte("good site=example.org\nold\n"), 0o600); err != nil {
+		t.Fatalf("write the list: %v", err)
+	}
+
+	tool.run(t, "").expect(t, 0, "2 servers, 1 with a fault\n", "")
+	tool.run(t, "", good, "good2").expect(t, 0, "2 servers\n", "")
+}
+
+func TestColoursOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	if got := tool.run(t, "", "old"); strings.Contains(got.stdout, "\x1b") {
+		t.Errorf("stdout = %q, want no colour in a pipe", got.stdout)
+	}
+
+	tool.run(t, "", "old", "key", "--color=always").expect(t, 3, "\x1b[31mfault", "fleetnote: key: ")
+}
+
+func TestFailsWithoutSSH(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	command := tool.command(t, good)
+	command.Env = append(command.Env, "PATH="+t.TempDir())
+
+	output, err := command.CombinedOutput()
+	if code := exitCode(t, err); code != 1 || !bytes.Contains(output, []byte("there is no ssh program on the PATH")) {
+		t.Errorf("exit code %d with %q", code, output)
 	}
 }
 
@@ -70,7 +256,7 @@ func TestFailsWhenOutputCannotBeWritten(t *testing.T) {
 
 	var stderr strings.Builder
 
-	command := exec.CommandContext(t.Context(), build(t))
+	command := build(t).command(t, good)
 	command.Stdout = readOnly
 	command.Stderr = &stderr
 
@@ -94,20 +280,60 @@ func TestStopsQuietlyWhenOutputIsClosed(t *testing.T) {
 
 	var stderr strings.Builder
 
-	command := exec.CommandContext(t.Context(), build(t))
+	command := build(t).command(t, "--help")
 	command.Stdout = writer
 	command.Stderr = &stderr
 
-	err = run(command)
-	if runtime.GOOS == "windows" {
-		if err != nil {
-			t.Errorf("run: %v, want success", err)
-		}
-	} else if !killedBy(err, syscall.SIGPIPE) {
+	if err := run(command); !killedBy(err, syscall.SIGPIPE) {
 		t.Errorf("run: %v, want %v", err, syscall.SIGPIPE)
 	}
 
 	expect(t, "stderr", stderr.String(), "")
+}
+
+func TestStopsAtASignal(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	command := tool.command(t, "silent")
+
+	var stdout strings.Builder
+	command.Stdout = &stdout
+
+	coverage.Lock()
+	defer coverage.Unlock()
+
+	if err := command.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	// Once the stand-in runs, the program is waiting for it.
+	for deadline := time.Now().Add(time.Minute); !started(t, tool.folder) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("signal: %v", err)
+	}
+
+	if code := exitCode(t, command.Wait()); code != 143 {
+		t.Errorf("exit code = %d, want 143", code)
+	}
+
+	expect(t, "stdout", stdout.String(), "")
+
+	for deadline := time.Now().Add(time.Minute); started(t, tool.folder); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("ssh is still there")
+		}
+	}
+}
+
+// started reports whether the ssh of this test runs.
+func started(t *testing.T, folder string) bool {
+	t.Helper()
+
+	return exec.CommandContext(t.Context(), "pgrep", "-f", folder+"/ssh").Run() == nil
 }
 
 func run(command *exec.Cmd) error {
@@ -124,7 +350,7 @@ func run(command *exec.Cmd) error {
 func expect(t *testing.T, stream, got, want string) {
 	t.Helper()
 
-	if want == "" && got != "" || !strings.Contains(got, want) {
+	if want == "" && got != "" && stream == "stderr" || !strings.Contains(got, want) {
 		t.Errorf("%s = %q, want %q", stream, got, want)
 	}
 }
@@ -144,8 +370,8 @@ func exitCode(t *testing.T, err error) int {
 }
 
 func killedBy(err error, signal syscall.Signal) bool {
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
 		return false
 	}
 
@@ -162,22 +388,28 @@ func closeFile(t *testing.T, file *os.File) {
 	}
 }
 
-func build(t *testing.T) string {
+func build(t *testing.T) program {
 	t.Helper()
 
-	binary := filepath.Join(t.TempDir(), "fleetnote")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
+	folder := t.TempDir()
+	binary := filepath.Join(folder, "fleetnote-under-test")
 
 	arguments := []string{"build", "-o", binary}
 	if os.Getenv("GOCOVERDIR") != "" {
-		arguments = append(arguments, "-cover", "-covermode=atomic")
+		arguments = append(arguments, "-cover", "-covermode=atomic", "-coverpkg=../../...")
 	}
 
 	if output, err := exec.CommandContext(t.Context(), "go", arguments...).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, output)
 	}
 
-	return binary
+	// A child of another test that starts during the write would hold the file open, and then it cannot run.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+
+	if err := os.WriteFile(filepath.Join(folder, "ssh"), []byte(ssh), 0o700); err != nil { //nolint:gosec // it has to run
+		t.Fatalf("write ssh: %v", err)
+	}
+
+	return program{path: binary, folder: folder}
 }

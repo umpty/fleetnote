@@ -1,87 +1,314 @@
-// Command fleetnote prints a greeting.
+// Command fleetnote reads servers over SSH and writes one report about all of them.
 package main
 
 import (
+	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"syscall"
+	"time"
 
-	"github.com/umpty/fleetnote/internal/greet"
+	"github.com/umpty/fleetnote/internal/fleet"
+	"github.com/umpty/fleetnote/internal/hosts"
+	"github.com/umpty/fleetnote/internal/probe"
+	"github.com/umpty/fleetnote/internal/remote"
+	"github.com/umpty/fleetnote/internal/report"
+	"github.com/umpty/fleetnote/internal/support"
 )
 
 const (
-	exitFailure = 1
-	exitUsage   = 2
+	exitFailure    = 1
+	exitUsage      = 2
+	exitIncomplete = 3
+	exitSignal     = 128
 )
 
-const usage = "usage: fleetnote [--help | --version]\n"
+const listName = "fleetnote/hosts"
 
-const help = usage + `
-  -h, --help  print this help
-  --version   print the version
-
-Exit codes: 0 success, 1 failure, 2 wrong usage
-
-Example: fleetnote
-`
-
-var errArgument = errors.New("unexpected argument")
+var (
+	errNoServers = errors.New("no servers given")
+	errStopped   = errors.New("stopped")
+)
 
 func main() {
-	text, err := respond(os.Args[1:])
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(arguments []string) int {
+	given, err := parse(arguments)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "fleetnote: %v\n%s", err, usage)
-		os.Exit(exitUsage)
+		return wrongUsage(err)
 	}
 
-	if _, err := os.Stdout.WriteString(text); err != nil && !closedPipe(err) {
-		fmt.Fprintf(os.Stderr, "fleetnote: %v\n", err)
-		os.Exit(exitFailure)
+	text, printed, err := given.print()
+	if err != nil {
+		return wrongUsage(err)
+	}
+
+	if printed {
+		return write(text)
+	}
+
+	servers, err := given.hosts()
+	if errors.Is(err, errNoServers) {
+		return wrongUsage(err)
+	} else if err != nil {
+		return failed(err)
+	}
+
+	client, err := remote.NewClient(given.config, given.timeout)
+	if err != nil {
+		return failed(err)
+	}
+
+	ctx, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
+
+	caught := watch(stop)
+
+	made := look(ctx, client, given.parallel, servers)
+
+	select {
+	case code := <-caught:
+		return code
+	default:
+	}
+
+	return given.tell(made)
+}
+
+// watch cancels the work at the first signal and hands over the exit code that belongs to it.
+func watch(stop context.CancelCauseFunc) <-chan int {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+
+	code := make(chan int, 1)
+
+	go func() {
+		if number, ok := (<-signals).(syscall.Signal); ok {
+			code <- exitSignal + int(number)
+		}
+
+		signal.Stop(signals)
+		stop(errStopped)
+	}()
+
+	return code
+}
+
+func look(ctx context.Context, client remote.Client, parallel int, servers []hosts.Host) *report.Report {
+	progress := func(int) {}
+
+	if terminal(os.Stderr) {
+		progress = func(done int) {
+			fmt.Fprintf(os.Stderr, "\r%d of %d read", done, len(servers))
+		}
+
+		progress(0)
+
+		defer fmt.Fprint(os.Stderr, "\r\x1b[K")
+	}
+
+	crew := fleet.Fleet{Client: client, Parallel: parallel, Read: progress}
+
+	return &report.Report{
+		Format:  report.Format,
+		Version: version(),
+		Made:    time.Now().UTC().Truncate(time.Second),
+		Dates:   support.Date(),
+		Servers: crew.Look(ctx, servers),
 	}
 }
 
-func respond(arguments []string) (string, error) {
-	flags := flag.NewFlagSet("fleetnote", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+// tell writes the report and says which servers are missing from it.
+func (s *settings) tell(made *report.Report) int {
+	var text string
 
-	showVersion := flags.Bool("version", false, "")
+	if s.json {
+		document, err := made.JSON()
+		if err != nil {
+			return failed(err)
+		}
 
-	if err := flags.Parse(arguments); errors.Is(err, flag.ErrHelp) {
-		return help, nil
+		text = string(document)
+	} else {
+		text = made.Text(report.Paint(s.paints()))
+	}
+
+	if code := write(text); code != 0 {
+		return code
+	}
+
+	missing := made.Incomplete()
+	if len(missing) == 0 {
+		return 0
+	}
+
+	// In a terminal the report itself says it.
+	if s.json || !terminal(os.Stdout) {
+		for _, one := range missing {
+			fmt.Fprintf(os.Stderr, "fleetnote: %s: %s\n", one.Name, one.Failure)
+		}
+	}
+
+	return exitIncomplete
+}
+
+// print answers the options that need no server.
+func (s *settings) print() (text string, printed bool, err error) {
+	switch {
+	case s.help:
+		return help(), true, nil
+	case s.version:
+		return "fleetnote " + version() + "\n", true, nil
+	case s.showScript:
+		return probe.New().Script(), true, nil
+	case s.manual:
+		return manual(), true, nil
+	case s.completions != "":
+		text, err := completions(s.completions)
+
+		return text, true, err
+	default:
+		return "", false, nil
+	}
+}
+
+// hosts returns the servers that were named, with their settings from the list, or else the whole list.
+func (s *settings) hosts() ([]hosts.Host, error) {
+	list, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+
+	if len(s.servers) == 0 {
+		if len(list) == 0 {
+			return nil, fmt.Errorf("%w: name them, or write a list in %s", errNoServers, listPlace())
+		}
+
+		return hosts.Unique(list), nil
+	}
+
+	var found []hosts.Host
+
+	for _, name := range s.servers {
+		host, err := hosts.Named(name)
+		if err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
+
+		if at := slices.IndexFunc(list, func(one hosts.Host) bool { return one.Name == name }); at >= 0 {
+			host = list[at]
+		}
+
+		found = append(found, host)
+	}
+
+	return hosts.Unique(found), nil
+}
+
+// read reads the list. That of the user may be missing.
+func (s *settings) read() ([]hosts.Host, error) {
+	if s.list == "-" {
+		return listed("standard input", os.Stdin)
+	}
+
+	path := s.list
+	if path == "" {
+		folder, err := configuration()
+		if err != nil {
+			return nil, err
+		}
+
+		path = filepath.Join(folder, listName)
+	}
+
+	file, err := os.Open(path) //nolint:gosec // the user names this file
+	if errors.Is(err, fs.ErrNotExist) && s.list == "" {
+		return nil, nil
 	} else if err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+		return nil, fmt.Errorf("list of servers: %w", err)
 	}
 
-	if flags.NArg() > 0 {
-		return "", fmt.Errorf("%w: %s", errArgument, flags.Arg(0))
+	found, err := listed(path, file)
+
+	return found, errors.Join(err, file.Close())
+}
+
+func listed(name string, from io.Reader) ([]hosts.Host, error) {
+	found, err := hosts.Read(from)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
-	if *showVersion {
-		return "fleetnote " + version() + "\n", nil
+	return found, nil
+}
+
+// configuration returns the directory for settings of the user.
+func configuration() (string, error) {
+	if folder := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(folder) {
+		return folder, nil
 	}
 
-	return greet.Greet("world") + "\n", nil
+	folder, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("directory for settings: %w", err)
+	}
+
+	return folder, nil
+}
+
+func (s *settings) paints() bool {
+	switch s.color {
+	case "always":
+		return true
+	case "never":
+		return false
+	default:
+		return terminal(os.Stdout) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	}
+}
+
+func terminal(file *os.File) bool {
+	info, err := file.Stat()
+
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func write(text string) int {
+	if _, err := os.Stdout.WriteString(text); err != nil {
+		return failed(err)
+	}
+
+	return 0
+}
+
+func failed(err error) int {
+	fmt.Fprintf(os.Stderr, "fleetnote: %v\n", err)
+
+	return exitFailure
+}
+
+func wrongUsage(err error) int {
+	fmt.Fprintf(os.Stderr, "fleetnote: %v\n%s", err, usage)
+
+	return exitUsage
 }
 
 // version returns the tag the program was built from.
 func version() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "unknown"
+		return runtime.Version()
 	}
 
 	return info.Main.Version
-}
-
-// closedPipe reports whether err says that the reader of the output is gone.
-// On Unix the runtime ends the program with SIGPIPE before a write returns.
-func closedPipe(err error) bool {
-	const brokenPipe, noData = syscall.Errno(109), syscall.Errno(232)
-
-	return runtime.GOOS == "windows" && (errors.Is(err, brokenPipe) || errors.Is(err, noData))
 }
