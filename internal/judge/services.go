@@ -46,7 +46,7 @@ func (v *verdict) restart(restart *server.Restart) {
 	const shown = 2
 
 	reasons := restart.Reasons
-	text := strings.Join(reasons[:min(len(reasons), shown)], ", ")
+	text := strings.Join(reasons[:min(len(reasons), shown)], "; ")
 
 	if left := len(reasons) - shown; left > 0 {
 		text += " and " + words.Count(left, "other reason")
@@ -56,26 +56,42 @@ func (v *verdict) restart(restart *server.Restart) {
 }
 
 func (v *verdict) certificates(certificates []*server.Certificate) {
-	for _, one := range certificates {
-		if v.now.IsZero() {
-			return
-		}
+	if v.now.IsZero() {
+		return
+	}
 
+	for _, one := range certificates {
 		left := one.Ends.Sub(v.now)
+		level := server.Notice
+
+		var text string
 
 		switch {
-		case left < 0 && one.InUse:
-			v.addf(server.Fault, server.TopicCertificates, "%s ended %s ago (%s)", one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
 		case left < 0:
-			v.addf(server.Notice, server.TopicCertificates, "%s ended %s ago, and nothing was seen to use it (%s)",
-				one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
+			level, text = ended(one, words.Length(left))
 		case one.Starts.After(v.now):
-			v.addf(server.Fault, server.TopicCertificates, "%s only starts in %s (%s)",
-				one.Name(), words.Length(one.Starts.Sub(v.now)), strings.Join(one.Seen, ", "))
+			level, text = server.Fault, "only starts in "+words.Length(one.Starts.Sub(v.now))
 		case left < warning(one):
-			v.addf(server.Notice, server.TopicCertificates, "%s ends in %s (%s)", one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
+			text = "ends in " + words.Length(left)
 		default:
+			continue
 		}
+
+		v.addf(level, server.TopicCertificates, "%s %s (%s)", one.Name(), text, strings.Join(one.Seen, ", "))
+	}
+}
+
+// ended tells how bad it is. Only a port that shows the certificate proves that somebody meets it.
+func ended(one *server.Certificate, length string) (level server.Level, text string) {
+	text = "ended " + length + " ago"
+
+	switch {
+	case !one.InUse:
+		return server.Notice, text + ", and nothing was seen to use it"
+	case !one.Shown():
+		return server.Notice, text + ", and a setting names it"
+	default:
+		return server.Fault, text
 	}
 }
 

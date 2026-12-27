@@ -86,7 +86,7 @@ func containerNote(note note) (what, why string) {
 	case note.code == closed:
 		return "containers of podman of other users", needsRoot
 	case note.code == "users":
-		return "containers of podman of other users", "only its own are told to a user"
+		return "containers of podman of other users", "it tells each user only about its own"
 	case note.code == "client":
 		return "containers of docker", "the server has no docker command"
 	default:

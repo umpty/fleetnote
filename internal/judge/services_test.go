@@ -32,7 +32,7 @@ func TestJudgesUpdatesAndRestart(t *testing.T) {
 	expect(t, one,
 		"notice updates: 2 updates for security wait",
 		"notice updates: its list of packages is 40 days old, so newer updates are not known",
-		"notice restart: a restart is needed: this, that and 1 other reason")
+		"notice restart: a restart is needed: this; that and 1 other reason")
 }
 
 func TestJudgesCertificates(t *testing.T) {
@@ -56,6 +56,8 @@ func TestJudgesCertificates(t *testing.T) {
 		certificate("future", -2*words.Day, 90*words.Day, true),
 	}
 	one.Certificates[5].Names = nil
+	one.Certificates = append(one.Certificates, certificate("named", 90*words.Day, -3*words.Day, true))
+	one.Certificates[8].Seen = []string{"/a"}
 
 	expect(t, one,
 		"fault certificates: a certificate without a name ended 3 days ago (port 443, /a)",
@@ -63,10 +65,21 @@ func TestJudgesCertificates(t *testing.T) {
 		"notice certificates: soon ends in 15 days (port 443, /a)",
 		"notice certificates: yearly ends in 20 days (port 443, /a)",
 		"notice certificates: short and late ends in 24 hours (port 443, /a)",
-		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)")
+		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)",
+		"notice certificates: named ended 3 days ago, and a setting names it (/a)")
 
 	one.Clock = nil
 	expect(t, one)
+}
+
+func TestDoesNotTrustTheClockOfTheServer(t *testing.T) {
+	t.Parallel()
+
+	one := healthy()
+	one.Clock.Server = now().Add(-30 * words.Day)
+	one.Certificates = []*server.Certificate{{Names: []string{"a"}, Ends: now().Add(-words.Day), InUse: true, Seen: []string{"port 443"}}}
+
+	expect(t, one, "fault certificates: a ended 24 hours ago (port 443)", "notice clock: the clock is 30 days behind")
 }
 
 func TestJudgesJobs(t *testing.T) {

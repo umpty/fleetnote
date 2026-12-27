@@ -283,6 +283,8 @@ func (l *list) containers(before, after *server.Server) {
 	}
 }
 
+const firstRandom = 32768
+
 func (l *list) ports(before, after []server.Port) {
 	name := func(one *server.Port) string {
 		text := fmt.Sprintf("%d/%s", one.Port, one.Protocol)
@@ -292,6 +294,11 @@ func (l *list) ports(before, after []server.Port) {
 
 		return text
 	}
+
+	// A program that asks for any free port gets another one after each start.
+	random := func(one server.Port) bool { return !one.Open && one.Port >= firstRandom }
+	before = slices.DeleteFunc(slices.Clone(before), random)
+	after = slices.DeleteFunc(slices.Clone(after), random)
 
 	l.both(server.TopicPorts, keys(before, name), keys(after, name), "%s was opened", "%s was closed")
 }

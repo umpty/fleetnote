@@ -48,7 +48,13 @@ func completions(shell string) (string, error) {
   COMPREPLY=()
   case "$2" in
     -*) mapfile -t COMPREPLY < <(compgen -W "` + words + `" -- "$2") ;;
-    *) if declare -F _known_hosts_real > /dev/null; then _known_hosts_real -- "$2"; fi ;;
+    *)
+      if declare -F _comp_compgen_known_hosts > /dev/null; then
+        _comp_compgen_known_hosts -a -- "$2"
+      elif declare -F _known_hosts_real > /dev/null; then
+        _known_hosts_real -a -- "$2"
+      fi
+      ;;
   esac
 }
 complete -o default -F _fleetnote fleetnote

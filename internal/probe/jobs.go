@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -91,6 +92,9 @@ func failedNames(text string) []server.Unit {
 func blocks(text string) []map[string]string {
 	var found []map[string]string
 
+	// Podman runs each health check as a unit named after the container. The container itself tells how it is.
+	check := regexp.MustCompile(`^[0-9a-f]{64}(-[0-9a-f]+)?\.`)
+
 	for part := range strings.SplitSeq(text, "\n\n") {
 		block := map[string]string{}
 
@@ -99,7 +103,7 @@ func blocks(text string) []map[string]string {
 			block[name] = value
 		}
 
-		if block["Id"] != "" {
+		if block["Id"] != "" && !check.MatchString(block["Id"]) {
 			found = append(found, block)
 		}
 	}

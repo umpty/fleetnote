@@ -143,8 +143,10 @@ func TestAnswersWithoutAServer(t *testing.T) {
 		{name: "zsh", arguments: []string{completions, "zsh"}, stdout: "#compdef fleetnote"},
 		{name: "fish", arguments: []string{completions, "fish"}, stdout: "complete -c fleetnote -l ssh-config"},
 		{name: "other shell", arguments: []string{completions, "tcsh"}, code: 2, stderr: `"tcsh" is not a shell`},
-		{name: "no server", code: 2, stderr: "no servers given: name them, or write a list in ~"},
-		{name: "unknown option", arguments: []string{"--unknown"}, code: 2, stderr: usage},
+		{name: "no server", code: 2, stderr: "/fleetnote/hosts\nusage: "},
+		{name: "unknown option", arguments: []string{"--unknown"}, code: 2, stderr: "arguments: there is no option --unknown\n" + usage},
+		{name: "no value", arguments: []string{"--hosts"}, code: 2, stderr: "a value is missing after --hosts\n"},
+		{name: "other value", arguments: []string{"--timeout", "abc"}, code: 2, stderr: "invalid value \"abc\" for --timeout: "},
 		{name: "server that is an option", arguments: []string{"--", "-oProxyCommand=id"}, code: 2, stderr: "is not a name that ssh takes"},
 		{name: "timeout", arguments: []string{"--timeout", "10ms", good}, code: 2, stderr: "at least 1s"},
 		{name: "parallel", arguments: []string{"--parallel", "0", good}, code: 2, stderr: "1 to 256"},
@@ -285,7 +287,8 @@ func TestWritesAPage(t *testing.T) {
 		t.Error("the text is written as well")
 	}
 
-	tool.run(t, "", "good", "--html", "/does/not/exist/x.html").expect(t, 1, "", "fleetnote: report: write /does/not/exist/x.html: ")
+	tool.run(t, "", "good", "--html", "/does/not/exist/x.html").expect(t, 1, "", "fleetnote: report: folder of it: stat /does/not/exist: ")
+	tool.run(t, "", "good", "--html", tool.folder).expect(t, 1, "", "is a folder")
 	tool.run(t, "", "good", "--html", "-", "--json").expect(t, 2, "", "cannot be given together")
 	tool.run(t, "", "good", "--quiet", "--json").expect(t, 2, "", "cannot be given together")
 

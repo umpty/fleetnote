@@ -25,12 +25,9 @@ fi
 # within answers 124 when the time is over, and 143 where busybox stops the program.
 late() { [ "$1" -eq 124 ] || [ "$1" -eq 143 ]; }
 
+# Any user can put a pipe where a file is expected, and it would hold up everything behind it.
 show() {
-  if [ -r "$1" ]; then
-    head -c 65536 "$1" 2> /dev/null
-  else
-    return 1
-  fi
+  [ -f "$1" ] && [ -r "$1" ] && within 5 head -c 65536 "$1"
 }
 
 root=$(id -u)
@@ -148,11 +145,11 @@ if has apt-cache && has dpkg-query; then
   if ls /var/lib/apt/lists/*Release > /dev/null 2>&1; then
     quiet='-o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1'
     # shellcheck disable=SC2086
-    names=$(within 60 apt list --upgradable $quiet) || unread updates "$?"
+    names=$(within 30 apt list --upgradable $quiet) || unread updates "$?"
     names=$(printf '%s\n' "$names" | awk -F/ 'NF > 1 && !/^Listing/ { print $1 }' | sort -u)
     item policy
     # shellcheck disable=SC2086
-    if [ -n "$names" ]; then within 60 apt-cache $quiet policy $names || unread updates "$?"; fi
+    if [ -n "$names" ]; then within 30 apt-cache $quiet policy $names || unread updates "$?"; fi
   else
     unread updates lists
   fi
@@ -165,12 +162,12 @@ elif has dnf5; then
     quiet='-q -C --setopt=build_cache=0 --setopt=cachedir=/var/cache/libdnf5 --setopt=logdir=/proc'
     item all
     # shellcheck disable=SC2086
-    within 60 dnf5 $quiet check-upgrade --json
+    within 30 dnf5 $quiet check-upgrade --json
     code=$?
     [ "$code" -eq 0 ] || [ "$code" -eq 100 ] || unread updates "$code"
     item security
     # shellcheck disable=SC2086
-    within 60 dnf5 $quiet check-upgrade --security --json
+    within 30 dnf5 $quiet check-upgrade --security --json
     code=$?
     [ "$code" -eq 0 ] || [ "$code" -eq 100 ] || unread updates "$code"
     item installed
@@ -186,7 +183,7 @@ elif has dnf; then
     [ -x "$python" ] || python=python3
     item packages
     # The command itself writes logs and locks. Its library does not have to.
-    within 60 "$python" -I -B -c '
+    within 30 "$python" -I -B -c '
 import sys
 import dnf, dnf.const, dnf.lock, dnf.rpm, dnf.yum.misc
 class Lock:
@@ -221,13 +218,13 @@ elif has apk; then
   item apk
   stat -L -c %Y /etc/apk/cache/APKINDEX.* /var/cache/apk/APKINDEX.* 2> /dev/null
   item list
-  if has timeout; then timeout 60 apk --no-network list -u 2>&1; else apk --no-network list -u 2>&1; fi
+  if has timeout; then timeout 30 apk --no-network list -u 2>&1; else apk --no-network list -u 2>&1; fi
 elif has pacman; then
   item pacman
   stat -c %Y /var/lib/pacman/sync /var/lib/pacman/sync/*.db 2> /dev/null
   if ls /var/lib/pacman/sync/*.db > /dev/null 2>&1; then
     item list
-    within 60 pacman -Qu
+    within 30 pacman -Qu
     code=$?
     if late "$code"; then unread updates "$code"; fi
   else
@@ -281,7 +278,8 @@ if [ -d /etc/letsencrypt ] && [ ! -x /etc/letsencrypt ]; then unread folder /etc
 [ -z "$configs" ] || found=$(
   # shellcheck disable=SC2086
   find -L $configs -maxdepth 5 \( -name 'sites-available*' -o -name '*-available' \) -prune -o \
-    -type f -size -1024k ! -name '*.pem' ! -name '*.key' ! -name '*.crt' -exec awk '
+    -type f -size -1024k ! -name '*.pem' ! -name '*.key' ! -name '*.crt' \
+    ! -name '*~' ! -name '*.bak' ! -name '*.old' ! -name '*.orig' ! -name '*.save' ! -name '*.disabled' ! -name '*.dpkg-*' ! -name '*.rpm*' ! -name '*.sw?' -exec awk '
     function place(path, base) {
       gsub(/["\047<,]/, "", path)
       if (path == "" || path ~ /[$%{]/) return
@@ -505,11 +503,9 @@ fi
 printf '%s\n' "$users" | while IFS=: read -r name _ _ home _; do
   [ -n "$name" ] || continue
   for file in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
-    if [ -r "$file" ]; then
+    if [ -e "$file" ]; then
       item "keys $name"
-      show "$file"
-    elif [ -e "$file" ]; then
-      unread keys "$name"
+      show "$file" || unread keys "$name"
     fi
   done
   if [ -d "$home" ] && { [ ! -x "$home" ] || { [ -d "$home/.ssh" ] && [ ! -x "$home/.ssh" ]; }; }; then unread keys "$name"; fi
@@ -524,7 +520,7 @@ backup() {
     if [ -x "$parent" ]; then echo missing; else echo closed; fi
     return
   fi
-  found=$(within 60 find -H "$1" -type f -exec stat -c '%Y %s' {} + && echo whole)
+  found=$(within 20 find -H "$1" -type f -exec stat -c '%Y %s' {} + && echo whole)
   printf '%s\n' "$found" | sort -n | tail -n 1
   printf '%s\n' "$found" | grep -c '^[0-9]'
   case "$found" in *whole) ;; *) echo closed ;; esac

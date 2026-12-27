@@ -21,31 +21,39 @@ fleetnote web1 cache1
 ```
 
 ```
-web1  Debian GNU/Linux 12.15 (bookworm), x86_64, up 43 days, as root
-  fault         broken.service failed 3 hours ago
-  notice        10 updates for security wait
+web1  Debian GNU/Linux 13.8 (trixie), x86_64, up 43 days, as root
+  fault         docker-up is unhealthy
+  notice        a restart is needed: the system asks for it, because of dbus, linux-image-6.12.122+deb13-cloud-amd64; kernel 6.12.122+deb13-cloud-amd64 is installed and 6.12.73+deb13-cloud-amd64 is running
   changed       mallory may log in
   changed       mallory is an administrator by group sudo
-  since         2026-12-20 00:25 UTC
-  support       until 2028-06-30, by the LTS team from 2026-07-11
-  updates       10 waiting, 10 for security, list of 10 minutes ago
-  restart       not needed
-  certificates  shop.example until 2028-01-31
-  jobs          15 scheduled jobs, 1 failed service
-  disk          / 47% of 205 GiB
-  memory        3.4 GiB of 7.7 GiB left, swap 791 MiB of 1.0 GiB left
-  containers    none
-  ports         22/tcp sshd, 443/tcp nginx; only local 25/tcp exim4, 8080/tcp nginx
-  users         root (1 key), ops (1 key), mallory (group sudo, no key)
+  since         2026-12-20 01:11 UTC
+  support       until 2030-06-30, by the LTS team from 2028-08-09
+  updates       none waiting, list of 2 hours ago
+  restart       needed
+  certificates  shop.example until 2027-03-27
+  jobs          15 scheduled jobs, no failed service
+  disk          / 18% of 12 GiB, /boot/efi 8% of 124 MiB
+  memory        2.5 GiB of 2.9 GiB left
+  containers    1 running, 1 not, oldest image quay.io/prometheus/busybox:latest of 9 days ago
+  ports         22/tcp sshd, 443/tcp nginx; only local 53/tcp systemd-resolve, 53/udp systemd-resolve
+  users         root (1 key), mallory (group sudo, 1 key)
   backup        restic.timer 9 hours ago
 
-cache1  Alpine Linux v3.20, x86_64, up 213 days, as ops, without root
+cache1  Alpine Linux v3.20, aarch64, up 213 days, as ops, without root
   fault         support ended on 2026-04-01
-  changed       nothing since 2026-12-20 00:25 UTC
+  changed       nothing since 2026-12-20 01:11 UTC
   support       until 2026-04-01
   updates       8 waiting, apk does not tell which are for security, list of 9 hours ago
-  ...
-  not read      crontabs of other users, programs behind some ports, keys of root, passwords and rules for sudo: it needs root
+  restart       not needed
+  certificates  shop.example until 2028-01-31
+  jobs          1 scheduled job, no failed service
+  disk          / 47% of 20 GiB
+  memory        3.4 GiB of 7.7 GiB left
+  containers    none
+  ports         22/tcp, 443/tcp
+  users         root (keys not known), ops (1 key)
+  backup        none seen
+  not read      crontabs of other users, programs behind some ports, keys of root, passwords and rules for sudo, settings of the SSH server: it needs root
 
 2 servers, 2 with a fault
 ```
