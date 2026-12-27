@@ -4,8 +4,6 @@
 
 One page about all your servers, read over SSH without installing anything on them.
 
-Not released yet.
-
 ## Install and update
 
 ```sh
