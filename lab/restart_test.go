@@ -31,8 +31,8 @@ func TestRestart(t *testing.T) {
 	compare(t, m, "after the start", false)
 
 	// The one who looks here comes over SSH as well, and stays the same user in between.
-	// On Fedora a unit of every user writes that the start was a good one, two minutes after a login.
-	m.truth(t, "systemctl --global mask grub-boot-success.timer 2> /dev/null || true")
+	// Units of every user write some minutes after a login that the start was a good one, and clean up.
+	m.truth(t, "systemctl --global mask grub-boot-success.timer systemd-tmpfiles-clean.timer 2> /dev/null || true")
 	m.truth(t, "loginctl enable-linger root; systemctl stop '*.timer' 2> /dev/null || true")
 	m.greet(t)
 	m.leavesNothing(t, "on a whole machine", func() { m.read(t) })

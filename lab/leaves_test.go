@@ -106,6 +106,9 @@ func differences(before, after map[string]string) []string {
 func (m machine) leavesNothing(t *testing.T, when string, run func()) {
 	t.Helper()
 
+	// It ends by itself a minute after somebody asked it, and may not do that in between.
+	m.truth(t, "systemctl stop systemd-hostnamed 2> /dev/null || true")
+
 	before := m.quiet(t)
 
 	run()
