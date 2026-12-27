@@ -120,6 +120,9 @@ func gaps(t *testing.T, m machine) {
 		return
 	}
 
+	// A refresh itself takes some seconds.
+	const slack = 10 * time.Second
+
 	expect := func(when, missing string) {
 		t.Helper()
 
@@ -130,7 +133,7 @@ func gaps(t *testing.T, m machine) {
 			return
 		}
 
-		if one.Updates.ListedAt == nil || one.Updates.ListedAt.Sub(*listed.ListedAt).Abs() > time.Second {
+		if one.Updates.ListedAt == nil || one.Updates.ListedAt.Sub(*listed.ListedAt).Abs() > slack {
 			t.Errorf("%s the list is of %v instead of %v", when, one.Updates.ListedAt, listed.ListedAt)
 		}
 
@@ -150,13 +153,13 @@ func gaps(t *testing.T, m machine) {
 	}
 
 	// Every mirror is out of reach for this.
-	const offline = "sleep 2; apt-get -o Acquire::Retries=0 -o Acquire::http::Proxy=http://127.0.0.1:9 -o Acquire::https::Proxy=http://127.0.0.1:9 update > /dev/null 2>&1 || true"
+	const offline = "sleep 15; apt-get -o Acquire::Retries=0 -o Acquire::http::Proxy=http://127.0.0.1:9 -o Acquire::https::Proxy=http://127.0.0.1:9 update > /dev/null 2>&1 || true"
 
 	switch listed.Manager {
 	case "apt":
 		m.truth(t, offline)
 
-		if one := m.look(t); one.Updates == nil || !one.Updates.ListedAt.Equal(*listed.ListedAt) {
+		if one := m.look(t); one.Updates == nil || one.Updates.ListedAt.Sub(*listed.ListedAt).Abs() > slack {
 			t.Errorf("a refresh that failed made the list one of %+v instead of %v", one.Updates, listed.ListedAt)
 		}
 
