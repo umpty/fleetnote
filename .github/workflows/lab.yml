@@ -48,7 +48,25 @@ jobs:
         with:
           go-version-file: .go-version
           cache: false
-      - run: go test -tags lab -count 1 -v -run TestServer ./lab
+      - run: go test -tags lab -count 1 -v -timeout 18m -run TestServer ./lab
+        env:
+          LAB_IMAGE: ${{ matrix.image }}
+  engines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie-20260918", "ubuntu:noble-20261110", "almalinux:9.6-20251117", "fedora:44"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go test -tags lab -count 1 -v -timeout 18m -run TestEngines ./lab
         env:
           LAB_IMAGE: ${{ matrix.image }}
   budgets:
@@ -63,9 +81,26 @@ jobs:
           go-version-file: .go-version
           cache: false
       - run: go test -tags lab -count 1 -v -run TestBudgets ./lab
+      - run: go test -count 1 -v -run TestReadsLargeAnswersInTime ./internal/fleet
+        env:
+          LARGE: "1"
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go test -run '^$' -fuzz FuzzReport -fuzzminimizetime 10x -fuzztime "$LENGTH" ./internal/fleet
+        env:
+          LENGTH: ${{ github.event_name == 'pull_request' && '3m' || '35m' }}
   machines:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -87,6 +122,6 @@ jobs:
       - run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/disk" "$DISK" && qemu-img resize "$RUNNER_TEMP/disk" 12G
         env:
           DISK: ${{ matrix.disk }}
-      - run: go test -tags lab -count 1 -v -timeout 25m -run TestRestart ./lab
+      - run: go test -tags lab -count 1 -v -timeout 40m -run TestRestart ./lab
         env:
           LAB_DISK: ${{ runner.temp }}/disk

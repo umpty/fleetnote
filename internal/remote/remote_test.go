@@ -161,6 +161,32 @@ func TestReadsTheMessageOfSSH(t *testing.T) {
 	}
 }
 
+func TestFindsTheJumpHostWithTheUnknownKey(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// What ssh says when it has to be strict about the server itself. A jump host does not get that option.
+		strict = "case \"$*\" in *-G*) echo 'user ops'; echo 'proxyjump hop1,hop2';; *StrictHostKeyChecking=yes*) %s >&2; exit 255;; esac"
+		silent = "echo 'Host key verification failed.'"
+		named  = "echo 'No ED25519 host key is known for web1 and you have requested strict checking.'; echo 'Host key verification failed.'"
+	)
+
+	for _, test := range []struct{ name, script, want string }{
+		{"the jump host", strings.ReplaceAll(strict, "%s", "("+silent+")"), "hop1,hop2"},
+		{"the server", strings.ReplaceAll(strict, "%s", "("+named+")"), ""},
+		{"no jump host", "echo proxyjump none", ""},
+		{"an old ssh", "exit 255", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := client(t, test.script, plenty).OnTheWay(t.Context(), "web1"); got != test.want {
+				t.Errorf("OnTheWay = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestNeedsAProgram(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 

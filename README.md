@@ -21,49 +21,48 @@ fleetnote db1 web1
 ```
 
 ```
-db1  AlmaLinux 9.9 (Chartreuse Bobcat), x86_64, up 4 minutes, as root
-  fault         podman-up is unhealthy
+db1  AlmaLinux 9.9 (Chartreuse Bobcat), x86_64, up 6 minutes, as root
   notice        a restart is needed: kernel 5.14.0-741.38.1.el9_9.x86_64 is installed and 5.14.0-570.12.1.el9_6.x86_64 is running; dbus 1.12.20-10.el9_9.1.x86_64 was installed after the start and 7 other reasons
-  changed       nothing since 2026-12-27 01:22 UTC
+  changed       nothing since 2026-12-27 05:25 UTC
   support       until 2032-05-31
-  updates       none waiting, list of 3 minutes ago
+  updates       none waiting, list of 6 minutes ago
   restart       needed
   certificates  none seen
-  jobs          4 scheduled jobs, no failed service
+  jobs          1 scheduled job, no failed service
   disk          / 13% of 11 GiB, /boot 27% of 960 MiB, /boot/efi 4% of 200 MiB
-  memory        2.4 GiB of 2.9 GiB left
-  containers    1 running, 1 not, oldest image quay.io/prometheus/busybox:latest of 9 days ago
+  memory        2.3 GiB of 2.9 GiB left
+  containers    2 running, 2 not, oldest image quay.io/prometheus/busybox:latest of 9 days ago
   ports         22/tcp sshd, 111/tcp rpcbind, 111/udp rpcbind; only local 323/udp chronyd
   users         root (1 key), ops (1 key)
   backup        none seen
-  not read      containers of podman of other users: it tells each user only about its own
 
 web1  Alpine Linux v3.20, aarch64, docker container, as ops, without root
   fault         support ended on 2026-04-01
-  changed       nothing since 2026-12-27 00:32 UTC
+  changed       nothing since 2026-12-27 05:38 UTC
   support       until 2026-04-01
-  updates       8 waiting, apk does not tell which are for security, list of 11 minutes ago
+  updates       8 waiting, apk does not tell which are for security, list of 10 seconds ago
   restart       not known
-  certificates  other.example until 2027-01-01, shop.example until 2028-01-31
-  jobs          1 scheduled job, failed services not known
-  disk          / 47% of 205 GiB
-  memory        2.9 GiB of 7.7 GiB left, swap 791 MiB of 1.0 GiB left
-  containers    none
-  ports         22/tcp, 443/tcp; only local 8081/tcp
-  users         root (keys not known), ops (1 key), boss (group wheel, no key), ruled (no key), gone (no key)
+  certificates  zz-last.example until 2026-12-30, other.example until 2027-01-01, shop.example until 2028-01-31
+  jobs          3 scheduled jobs seen, failed services not known
+  disk          / 52% of 205 GiB
+  memory        5.3 GiB of 7.7 GiB left, swap 522 MiB of 1.0 GiB left
+  containers    none seen
+  ports         22/tcp, 443/tcp; only local 8080/tcp
+  users         root (keys not known), ops (1 key), boss (group wheel, keys not known), ruled (keys not known), gone (keys not known)
   backup        none seen
   not read      restart: a container runs the kernel of its host
-                certificates in /etc/letsencrypt/live, certificate /etc/lab/other.pem, programs behind some ports, keys of root, passwords and rules for sudo, settings of the SSH server: it needs root
                 failed services: neither systemd nor OpenRC runs here
+                crontab of ops: it gave an error
+                crontab of root, containers of podman of other users, programs behind some ports, keys of root, passwords and rules for sudo, settings of the SSH server, certificates in /etc/letsencrypt/live, certificate /etc/lab/other.pem: it needs root
 
-2 servers, 2 with a fault
+2 servers, 1 with a fault, 1 with a notice
 ```
 
 These two are test machines. The first report about a server has no line about changes. Later ones tell what is new:
 
 ```
-  changed       8080/tcp was opened
-  changed       8080/tcp (local) was closed
+  changed       8080/tcp listens on 0.0.0.0 instead of 127.0.0.1
+  changed       job /usr/local/bin/sync, 5 4 * * *, root has other arguments
   changed       mallory may log in
   changed       mallory is an administrator by group sudo
   since         2026-12-27 01:25 UTC
@@ -96,27 +95,33 @@ Every Monday from cron, with a mail only when a server could not be read. cron h
 | Updates | The lists of packages that the server has. They are not refreshed, and the report says how old they are | |
 | Restart | The running kernel against the installed ones. On the Red Hat family also what was installed since the start | |
 | Certificates | Files named in the settings of nginx, Apache, HAProxy, Caddy, Postfix and Dovecot, the store of certbot, and what ports 443, 465, 636, 853, 993, 995 and 8443 show | Those in closed files only when a port shows them |
-| Jobs | Failed services and timers of systemd, failed services of OpenRC, crontabs, and the folders such as `cron.daily` | Not the crontabs of others |
-| Containers | Docker and Podman | Docker for members of its group, Podman its own |
+| Jobs | Failed services and timers of systemd, failed services of OpenRC, crontabs, anacron, and the folders such as `cron.daily` | Not the crontabs of others |
+| Containers | Docker when it runs, and the files of Podman | Docker for members of its group, Podman its own |
 | Ports | The kernel | Not the programs of others |
-| Users | Accounts with a login shell, their keys, groups and passwords | Not the keys and passwords of others |
+| Users | Accounts with a login shell in the files of the server, their keys, groups, passwords, rules for sudo, and whether SSH takes a password from them | Not the keys, passwords and rules of others |
 | Backup | Timers named after a backup program, and paths that you name | Not what is in closed folders |
 
-What could not be read is named, and never counted as none.
+What could not be read is named, and never counted as none. That goes for a part as well: a list of packages that is missing, a crontab that is closed, a port that gives no answer.
 
-Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, keys that lie elsewhere than in `.ssh`, firewalls, and file systems on the network.
+Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, firewalls, file systems on the network, containers that neither Docker nor Podman made, and the accounts of a directory such as LDAP. Keys elsewhere than in `.ssh`, rules for `doas` and netgroups are named and not read.
+
+The settings of nginx are tested with nginx running. Those of Apache, HAProxy, Caddy, Postfix and Dovecot are tested as files in the forms that their manuals show.
+
+Compared with the last time are the release and the kernel, restarts, updates, certificates, failed services, jobs with their arguments and scripts with their contents, disks, containers with their image, ports with their addresses and programs, and users with their keys, the limits of these, their rights and their ways in. What a timer starts, and the settings of a container, are not compared.
 
 Updates are read with apt, dnf, apk and pacman. Every other Linux is read without them. It is tested on Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Rocky Linux 9, CentOS Stream 10, Fedora 44, Amazon Linux 2023, Alpine 3.20 to 3.25, Arch and openSUSE Leap 16.
 
 ### What it does on a server
 
-It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror and never uses sudo. It leaves two traces: `rpm` and `podman` touch the lock files beside their databases when root asks them something. And the login is recorded like any other. The certificate check opens connections from the server to its own ports.
+It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and starts no service: Docker is left alone when it does not run, and so is a port that systemd holds for a service that sleeps. The lab compares every file, process and service of a server before and after a run.
 
-A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and a slow one does not hold up the others.
+Two things remain. The login is recorded like any other. And the certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. As root, `rpm` touches its lock files where its database is closed to others. And where a file system over the network hangs, a question to it stays until it answers.
+
+A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and whatever it answers, the report about the others is made.
 
 ### What it never shows
 
-The arguments and variables of a job, because they often hold a password. Only the programs that a job starts are named. Hashes of passwords and private keys do not leave the server.
+The arguments and variables of a job, because they often hold a password. Only the first program of a job is named, and "a command" when it is not certain which word that is. To see that arguments changed, a keyed hash of them is stored, and the key stays on your machine. Hashes of passwords and private keys do not leave the server.
 
 ## Configuration
 

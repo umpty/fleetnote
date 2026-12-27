@@ -25,3 +25,25 @@ func (c *Certificate) Shown() bool {
 func (d *Disk) Percent() int {
 	return words.Percent(d.Used, d.Used+d.Available)
 }
+
+// FullName tells whose container it is when it is not one of root, because each user can have one of the same name.
+func (c *Container) FullName() string {
+	if c.Owner == "" || c.Owner == "root" {
+		return c.Name
+	}
+
+	return c.Name + " of " + c.Owner
+}
+
+// Urgent counts the updates for security.
+func (u *Updates) Urgent() int {
+	count := 0
+
+	for i := range u.Waiting {
+		if u.Waiting[i].Security {
+			count++
+		}
+	}
+
+	return count
+}

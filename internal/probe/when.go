@@ -78,7 +78,7 @@ func newest(rows []string) *time.Time {
 
 	for _, row := range rows {
 		word, _, _ := strings.Cut(row, " ")
-		if seconds, valid := number(word); valid {
+		if seconds, valid := number64(word); valid {
 			last = max(last, seconds)
 		}
 	}

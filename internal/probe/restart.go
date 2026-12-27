@@ -20,24 +20,27 @@ func (r *reader) restart() {
 		return
 	}
 
-	reasons := asked(section)
-	if r.server.System.Container != "" && len(reasons) == 0 {
-		r.unread(topic, "a container runs the kernel of its host")
+	reasons := r.asked(section)
+	if why := r.undecided(section, reasons); why != "" {
+		r.unread(topic, why)
 
 		return
 	}
 
 	installed := kernels(section)
 
-	if reason := installed.newerThan(lines(r.answer.get("system").main())); reason != "" {
+	if reason := installed.newerThan(lines(r.answer.get("system").main().text())); reason != "" {
 		reasons = append(reasons, reason)
 	}
 
-	if r.server.Clock != nil && r.server.Clock.BootedAt != nil {
-		reasons = append(reasons, installedSince(section.item("since"), *r.server.Clock.BootedAt)...)
-	}
+	since, silent := r.since(section)
+	reasons = append(reasons, since...)
 
-	if len(reasons) == 0 && !installed.include(r.server.System.Kernel) {
+	switch {
+	case len(reasons) > 0:
+	case silent:
+		return
+	case !installed.include(r.server.System.Kernel):
 		r.unread(topic, "the running kernel is not one that is installed here")
 
 		return
@@ -46,16 +49,49 @@ func (r *reader) restart() {
 	r.server.Restart = &server.Restart{Needed: len(reasons) > 0, Reasons: reasons}
 }
 
+// undecided returns why nothing can be said about the kernel.
+func (r *reader) undecided(section *section, reasons []string) string {
+	if r.server.System.Container != "" && len(reasons) == 0 {
+		return "a container runs the kernel of its host"
+	}
+
+	// The code of dpkg-query is 1 when there is no kernel.
+	if packages := section.find("kernels"); packages != nil && !packages.is(codeNothing) {
+		return packages.fault()
+	}
+
+	return ""
+}
+
+// since names the packages that rpm installed after the start, or tells that rpm is there and said nothing. Its code
+// counts the names that are not installed, so only its silence tells that it failed.
+func (r *reader) since(section *section) (reasons []string, silent bool) {
+	answer := section.find("since")
+
+	switch clock := r.server.Clock; {
+	case answer == nil:
+		return nil, false
+	case firstLine(answer.text()) == "":
+		r.unread("restart", cmp.Or(answer.fault(), "rpm gave no answer"))
+
+		return nil, true
+	case clock == nil || clock.BootedAt == nil:
+		return nil, false
+	default:
+		return installedSince(answer.text(), *clock.BootedAt), false
+	}
+}
+
 // asked returns the wish of the system itself, which Debian and Ubuntu write in a file.
-func asked(section *section) []string {
+func (*reader) asked(section *section) []string {
 	const shown = 3
 
-	if firstLine(section.main()) != "required" {
+	if firstLine(section.main().text()) != "required" {
 		return []string{}
 	}
 
 	reason := "the system asks for it"
-	if packages := lines(section.item("packages")); len(packages) > 0 {
+	if packages := lines(section.find("packages").text()); len(packages) > 0 {
 		reason += ", because of " + strings.Join(safe.Lines(packages[:min(len(packages), shown)]), ", ")
 	}
 
@@ -71,7 +107,7 @@ type kernelList struct {
 func kernels(section *section) kernelList {
 	list := kernelList{versions: map[string]string{}}
 
-	for _, line := range lines(section.item("kernels")) {
+	for _, line := range lines(section.find("kernels").text()) {
 		words := strings.Fields(line)
 
 		const state, name, version, count = 0, 1, 2, 3
@@ -87,7 +123,7 @@ func kernels(section *section) kernelList {
 	}
 
 	if !list.packaged {
-		for _, release := range lines(section.item("modules")) {
+		for _, release := range lines(section.find("modules").text()) {
 			list.versions[release] = ""
 		}
 	}
@@ -145,14 +181,19 @@ func (k kernelList) newest(running string) string {
 	return newest
 }
 
+var (
+	versionPattern = regexp.MustCompile(`^\d[\d.]*([-+.]\d+)*`)
+	digitsPattern  = regexp.MustCompile(`\d+`)
+)
+
 func versionPart(release string) string {
-	return regexp.MustCompile(`^\d[\d.]*([-+.]\d+)*`).FindString(release)
+	return versionPattern.FindString(release)
 }
 
 // flavour returns the letters behind the version, such as -amd or -lts. The numbers in them can change with an update,
 // as in .el9_5 or -arch1-2.
 func flavour(release string) string {
-	return regexp.MustCompile(`\d+`).ReplaceAllString(strings.TrimPrefix(release, versionPart(release)), "")
+	return digitsPattern.ReplaceAllString(strings.TrimPrefix(release, versionPart(release)), "")
 }
 
 func compareReleases(a, b string) int {
@@ -182,7 +223,7 @@ func installedSince(text string, booted time.Time) []string {
 
 	for _, line := range lines(text) {
 		when, name := cutWord(line)
-		if at, valid := number(when); valid && moment(at).After(booted) {
+		if at, valid := number64(when); valid && moment(at).After(booted) {
 			newer = append(newer, row{name: name, at: at})
 		}
 	}

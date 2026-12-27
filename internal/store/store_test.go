@@ -68,6 +68,12 @@ func TestOnlyTheOwnerCanRead(t *testing.T) {
 	}
 
 	mode(t, filepath.Join(folder, files[0].Name()), 0o600)
+
+	if _, err := store.New(folder, "").Unlock(true); err != nil {
+		t.Fatalf("Unlock: %v", err)
+	}
+
+	mode(t, filepath.Join(folder, "secret"), 0o600)
 }
 
 func mode(t *testing.T, path string, want fs.FileMode) {
@@ -87,9 +93,9 @@ func TestRefusesWhatItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct{ name, text, message string }{
-		{"another version", `{"format":2,"server":{}}`, "stored by another version"},
-		{"half a file", `{"format":1,"server":`, "read the last answer"},
-		{"nothing in it", `{"format":1}`, "a part of it is missing"},
+		{"another version", `{"format":1,"server":{}}`, "stored by another version"},
+		{"half a file", `{"format":2,"server":`, "read the last answer"},
+		{"another secret", `{"format":2,"server":{}}`, "stored with another secret"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +120,60 @@ func TestRefusesWhatItDoesNotKnow(t *testing.T) {
 				t.Errorf("Load = %v, want %q", err, test.message)
 			}
 		})
+	}
+}
+
+func TestKeepsTheSecretOnlyWhenItMay(t *testing.T) {
+	t.Parallel()
+
+	folder := filepath.Join(t.TempDir(), "answers")
+	unlock := func(create bool) store.Store {
+		kept, err := store.New(folder, "").Unlock(create)
+		if err != nil {
+			t.Fatalf("Unlock: %v", err)
+		}
+
+		return kept
+	}
+
+	const text = "run --password x"
+
+	if one, other := unlock(false), unlock(false); one.Digest(text) == other.Digest(text) {
+		t.Error("two runs without a stored secret have the same one")
+	}
+
+	if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a run that may not store anything made a directory: %v", err)
+	}
+
+	first, second := unlock(true), unlock(false)
+	if first.Digest(text) != second.Digest(text) || first.Digest(text) == first.Digest(text+"y") || len(first.Digest(text)) != 32 {
+		t.Errorf("digests are %q and %q", first.Digest(text), second.Digest(text))
+	}
+
+	if err := first.Save(answer(), time.Now()); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(folder, "secret")); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	if _, err := unlock(true).Load("web1"); !errors.Is(err, store.ErrSecret) {
+		t.Errorf("Load = %v, want %v", err, store.ErrSecret)
+	}
+}
+
+func TestSaysWhichAnswerIsNotWhole(t *testing.T) {
+	t.Parallel()
+
+	kept := store.New(t.TempDir(), "")
+	if err := kept.Save(&server.Server{Name: "web1"}, time.Now()); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	if _, err := kept.Load("web1"); err == nil || !strings.Contains(err.Error(), "a part of it is missing") {
+		t.Errorf("Load = %v", err)
 	}
 }
 
@@ -198,6 +258,10 @@ func TestFailsWithoutADirectory(t *testing.T) {
 	kept := store.New(filepath.Join(file, "folder"), "")
 	if err := kept.Save(answer(), time.Now()); err == nil {
 		t.Error("Save below a file succeeded")
+	}
+
+	if _, err := kept.Unlock(true); err == nil {
+		t.Error("Unlock below a file succeeded")
 	}
 
 	if _, err := kept.Load("web1"); err == nil {

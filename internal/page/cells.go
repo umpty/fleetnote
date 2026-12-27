@@ -20,8 +20,10 @@ func topics() []server.Topic {
 }
 
 const (
-	unknown = "unknown"
-	none    = "none"
+	unknown   = "unknown"
+	none      = "none"
+	noneSeen  = "none seen"
+	mostNames = 100
 )
 
 // summarize puts a topic in a few characters.
@@ -58,7 +60,7 @@ func brief(one *server.Server, topic server.Topic) string {
 		server.TopicJobs:         jobs(one),
 		server.TopicDisk:         disks(one.Disks),
 		server.TopicMemory:       memory(one.Memory),
-		server.TopicContainers:   containers(one.Containers),
+		server.TopicContainers:   containers(one),
 		server.TopicPorts:        ports(one.Ports),
 		server.TopicUsers:        users(one.Users),
 		server.TopicBackup:       backups(one.Backups, now),
@@ -83,6 +85,10 @@ func updates(updates *server.Updates) string {
 	switch {
 	case updates == nil:
 		return ""
+	case len(updates.Missing) > 0 && len(updates.Waiting) == 0:
+		return ""
+	case len(updates.Missing) > 0:
+		return strconv.Itoa(len(updates.Waiting)) + "+"
 	case len(updates.Waiting) == 0:
 		return none
 	default:
@@ -108,7 +114,7 @@ func certificates(certificates []*server.Certificate, now time.Time) string {
 
 	at := slices.IndexFunc(certificates, func(one *server.Certificate) bool { return one.InUse })
 	if at < 0 {
-		return none
+		return noneSeen
 	}
 
 	// They are in the order of their end.
@@ -125,6 +131,10 @@ func jobs(one *server.Server) string {
 		return ""
 	case len(one.FailedUnits) > 0:
 		return fmt.Sprintf("%d failed", len(one.FailedUnits))
+	case len(one.Jobs) == 0 && one.Missed(server.TopicJobs):
+		return noneSeen
+	case one.Missed(server.TopicJobs):
+		return strconv.Itoa(len(one.Jobs)) + "+"
 	default:
 		return strconv.Itoa(len(one.Jobs))
 	}
@@ -154,10 +164,12 @@ func memory(memory *server.Memory) string {
 	return fmt.Sprintf("%d%%", words.Percent(memory.Total-min(memory.Available, memory.Total), memory.Total))
 }
 
-func containers(containers []server.Container) string {
-	switch {
+func containers(one *server.Server) string {
+	switch containers := one.Containers; {
 	case containers == nil:
 		return ""
+	case len(containers) == 0 && one.Missed(server.TopicContainers):
+		return noneSeen
 	case len(containers) == 0:
 		return none
 	default:
@@ -202,7 +214,7 @@ func backups(backups []server.Backup, now time.Time) string {
 	case backups == nil || now.IsZero():
 		return ""
 	case len(backups) == 0:
-		return "none seen"
+		return noneSeen
 	}
 
 	var oldest *time.Time
@@ -296,7 +308,7 @@ func certificateTable(certificates []*server.Certificate) (heads []string, rows 
 		}
 
 		rows = append(rows, append(
-			line(strings.Join(one.Names, ", "), one.Starts.Format(time.DateOnly), one.Ends.Format(time.DateOnly), issuer, strings.Join(one.Seen, ", ")),
+			line(report.First(one.Names, mostNames), one.Starts.Format(time.DateOnly), one.Ends.Format(time.DateOnly), issuer, report.First(one.Seen, mostNames)),
 			entry{Text: one.Fingerprint, Code: true},
 		))
 	}
@@ -333,8 +345,9 @@ func diskTable(disks []server.Disk) (heads []string, rows [][]entry) {
 }
 
 func containerTable(containers []server.Container) (heads []string, rows [][]entry) {
-	for _, one := range containers {
-		rows = append(rows, line(one.Name, one.Image, strings.TrimSpace(one.State+" "+one.Health), date(one.Started), date(one.Built), one.Engine))
+	for i := range containers {
+		one := &containers[i]
+		rows = append(rows, line(one.FullName(), one.Image, strings.TrimSpace(one.State+" "+one.Health), date(one.Started), date(one.Built), one.Engine))
 	}
 
 	return []string{"name", "image", "state", "started", "image made", "engine"}, rows
@@ -343,7 +356,7 @@ func containerTable(containers []server.Container) (heads []string, rows [][]ent
 func portTable(ports []server.Port) (heads []string, rows [][]entry) {
 	for i := range ports {
 		one := &ports[i]
-		rows = append(rows, line(fmt.Sprintf("%d/%s", one.Port, one.Protocol), strings.Join(one.Addresses, ", "), one.Program, one.User))
+		rows = append(rows, line(fmt.Sprintf("%d/%s", one.Port, one.Protocol), report.First(one.Addresses, mostNames), one.Program, one.User))
 	}
 
 	return []string{"port", "address", "program", "user"}, rows
@@ -355,7 +368,12 @@ func userTable(users []server.User) (heads []string, rows [][]entry) {
 		rows = append(rows, line(one.Name, one.Shell, strings.Join(report.Access(one), ", "), "", ""))
 
 		for _, key := range one.Keys {
-			rows = append(rows, append(line("", "", key.Kind, key.Comment), entry{Text: key.Fingerprint, Code: true}))
+			kind := key.Kind
+			if key.Limited {
+				kind += ", with limits"
+			}
+
+			rows = append(rows, append(line("", "", kind, key.Comment), entry{Text: key.Fingerprint, Code: true}))
 		}
 	}
 

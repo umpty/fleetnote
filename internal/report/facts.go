@@ -2,7 +2,6 @@ package report
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +15,13 @@ type Fact struct {
 	Text  string
 }
 
-const unknown = "not known"
+const (
+	unknown = "not known"
+	// These are more than anybody reads. What stands behind them is counted.
+	mostLines  = 100
+	mostUnread = 20
+	changed    = "changed"
+)
 
 // Headline tells what a server is.
 func Headline(one *server.Server) string {
@@ -53,9 +58,9 @@ func Facts(one *server.Server) []Fact {
 		{server.TopicJobs, jobs(one)},
 		{server.TopicDisk, disks(one.Disks)},
 		{server.TopicMemory, memory(one.Memory)},
-		{server.TopicContainers, containers(one.Containers, now)},
+		{server.TopicContainers, containers(one, now)},
 		{server.TopicPorts, ports(one.Ports)},
-		{server.TopicUsers, users(one.Users)},
+		{server.TopicUsers, users(one)},
 		{server.TopicBackup, backups(one.Backups, now)},
 	}
 }
@@ -119,11 +124,14 @@ type Reason struct {
 func Unread(one *server.Server) []Reason {
 	var found []Reason
 
+	places := map[string]int{}
+
 	for _, unread := range one.Unread {
-		at := slices.IndexFunc(found, func(reason Reason) bool { return reason.Why == unread.Why })
-		if at < 0 {
+		at, known := places[unread.Why]
+		if !known {
+			at = len(found)
+			places[unread.Why] = at
 			found = append(found, Reason{Why: unread.Why})
-			at = len(found) - 1
 		}
 
 		found[at].Whats = append(found[at].Whats, unread.What)
@@ -134,7 +142,22 @@ func Unread(one *server.Server) []Reason {
 
 // String returns what was not read and why.
 func (r Reason) String() string {
-	return strings.Join(r.Whats, ", ") + ": " + r.Why
+	return First(r.Whats, mostUnread) + ": " + r.Why
+}
+
+// Findings returns the first of many findings, and a line that counts the others.
+func Findings(one *server.Server) []Line {
+	found := make([]Line, 0, min(len(one.Findings), mostLines)+1)
+
+	for i, finding := range one.Findings {
+		if i == mostLines {
+			return append(found, Line{Label: string(finding.Level), Text: "and " + words.Count(len(one.Findings)-mostLines, "other")})
+		}
+
+		found = append(found, Line{Label: string(finding.Level), Text: finding.Text})
+	}
+
+	return found
 }
 
 // Line is a text with a label in front of it.
@@ -156,12 +179,19 @@ func Changed(one *server.Server) []Line {
 	}
 
 	if len(one.Changes) == 0 {
-		return []Line{{Label: "changed", Text: "nothing since " + when}}
+		return []Line{{Label: changed, Text: "nothing since " + when}}
 	}
 
-	found := make([]Line, 0, len(one.Changes)+1)
-	for _, change := range one.Changes {
-		found = append(found, Line{Label: "changed", Text: change.Text})
+	found := make([]Line, 0, min(len(one.Changes), mostLines)+1)
+
+	for i, change := range one.Changes {
+		if i == mostLines {
+			found = append(found, Line{Label: changed, Text: "and " + words.Count(len(one.Changes)-mostLines, "other thing")})
+
+			break
+		}
+
+		found = append(found, Line{Label: changed, Text: change.Text})
 	}
 
 	return append(found, Line{Label: "since", Text: when})

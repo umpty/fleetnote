@@ -2,6 +2,8 @@
 package store
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,25 +18,35 @@ import (
 )
 
 const (
-	format     = 1
+	format     = 2
+	secretSize = 32
 	private    = 0o600
 	folderMode = 0o700
 	leftover   = time.Hour
 )
 
-// ErrFormat means that a stored answer was written by another version.
-var ErrFormat = errors.New("it was stored by another version")
+var (
+	// ErrFormat means that a stored answer was written by another version.
+	ErrFormat = errors.New("it was stored by another version")
+	// ErrSecret means that the secret is not the one from the time of the answer.
+	ErrSecret = errors.New("it was stored with another secret")
+)
+
+const proof = "proof"
 
 // Store is a directory with one file for each server.
 type Store struct {
 	folder string
 	config string
+	secret []byte
 }
 
 // Answer is one stored answer.
 type Answer struct {
-	Format int            `json:"format"`
-	Read   time.Time      `json:"read"`
+	Format int       `json:"format"`
+	Read   time.Time `json:"read"`
+	// Proof tells whether the digests in the answer were made with the secret that is here now.
+	Proof  string         `json:"proof"`
 	Server *server.Server `json:"server"`
 }
 
@@ -47,6 +59,46 @@ func (s Store) path(name string) string {
 	sum := sha256.Sum256([]byte(s.config + "\x00" + name))
 
 	return filepath.Join(s.folder, hex.EncodeToString(sum[:])+".json")
+}
+
+// Unlock returns the store with its secret, which Digest needs. Without a stored one, and when none may be stored, the
+// secret holds for this run only.
+func (s Store) Unlock(create bool) (Store, error) { //nolint:revive // it is the option of the user
+	path := filepath.Join(s.folder, "secret")
+
+	secret, err := os.ReadFile(path) //nolint:gosec // it lies in the directory of this program
+	if err != nil && create && !errors.Is(err, fs.ErrNotExist) {
+		return s, fmt.Errorf("read the secret: %w", err)
+	}
+
+	s.secret = secret
+	if len(secret) == secretSize {
+		return s, nil
+	}
+
+	s.secret = make([]byte, secretSize)
+	if _, err = rand.Read(s.secret); err != nil {
+		return s, fmt.Errorf("make a secret: %w", err)
+	}
+
+	if !create {
+		return s, nil
+	}
+
+	if err := s.prepare(); err != nil {
+		return s, err
+	}
+
+	return s, Write(path, s.secret)
+}
+
+// Digest makes a short text of a longer one. The secret lies beside the answers, so that nobody who only sees the short
+// text can try what the long one was.
+func (s Store) Digest(text string) string {
+	sum := hmac.New(sha256.New, s.secret)
+	sum.Write([]byte(text))
+
+	return hex.EncodeToString(sum.Sum(nil)[:secretSize/2])
 }
 
 // Load returns the last answer of a server, or nil when there is none.
@@ -65,6 +117,10 @@ func (s Store) Load(name string) (*Answer, error) {
 
 	if answer.Format != format {
 		return nil, ErrFormat
+	}
+
+	if answer.Proof != s.Digest(proof) {
+		return nil, ErrSecret
 	}
 
 	if answer.Server == nil || answer.Server.System == nil || answer.Server.Login == nil {
@@ -86,7 +142,7 @@ func (s Store) Save(one *server.Server, read time.Time) error {
 	kept.Changes = nil
 	kept.ComparedWith = nil
 
-	text, err := json.Marshal(Answer{Format: format, Read: read, Server: &kept})
+	text, err := json.Marshal(Answer{Format: format, Read: read, Proof: s.Digest(proof), Server: &kept})
 	if err != nil {
 		return fmt.Errorf("store the answer: %w", err)
 	}

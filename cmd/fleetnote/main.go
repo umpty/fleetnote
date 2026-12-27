@@ -34,6 +34,9 @@ const (
 	exitSignal     = 128
 )
 
+// thinking is enough for the largest answer on a slow machine.
+const thinking = 10 * time.Second
+
 const listName = "fleetnote/hosts"
 
 var (
@@ -88,9 +91,15 @@ func (s *settings) prepare() (client remote.Client, kept store.Store, err error)
 		return client, kept, fmt.Errorf("start: %w", err)
 	}
 
-	kept, err = s.memory()
+	if kept, err = s.memory(); err != nil {
+		return client, kept, err
+	}
 
-	return client, kept, err
+	if kept, err = kept.Unlock(!s.noSave); err != nil {
+		return client, kept, fmt.Errorf("memory: %w", err)
+	}
+
+	return client, kept, nil
 }
 
 // report asks the servers and writes the report.
@@ -104,7 +113,8 @@ func (s *settings) report(servers []hosts.Host) int {
 	defer stop(nil)
 
 	caught := watch(stop)
-	made := look(ctx, client, s.parallel, servers)
+
+	made, failures := look(ctx, &fleet.Fleet{Client: client, Parallel: s.parallel, Kept: kept, Show: show, Thinking: thinking}, servers)
 
 	select {
 	case code := <-caught:
@@ -112,8 +122,8 @@ func (s *settings) report(servers []hosts.Host) int {
 	default:
 	}
 
-	if err = fleet.Compare(made.Servers, kept); err != nil {
-		failed(err)
+	if failures != nil {
+		failed(failures)
 	}
 
 	if err = s.tell(made); err != nil {
@@ -148,28 +158,47 @@ func watch(stop context.CancelCauseFunc) <-chan int {
 	return code
 }
 
-func look(ctx context.Context, client remote.Client, parallel int, servers []hosts.Host) *report.Report {
-	progress := func(int) {}
+func look(ctx context.Context, crew *fleet.Fleet, servers []hosts.Host) (*report.Report, error) {
+	crew.Read = func(int) {}
 
 	if terminal(os.Stderr) {
-		progress = func(done int) {
+		crew.Read = func(done int) {
 			fmt.Fprintf(os.Stderr, "\r%d of %d read", done, len(servers))
 		}
 
-		progress(0)
+		crew.Read(0)
 
 		defer fmt.Fprint(os.Stderr, "\r\x1b[K")
 	}
 
-	crew := fleet.Fleet{Client: client, Parallel: parallel, Read: progress}
+	found, err := crew.Look(ctx, servers)
+	if err != nil {
+		err = fmt.Errorf("memory: %w", err)
+	}
 
 	return &report.Report{
 		Format:  report.Format,
 		Version: version(),
 		Made:    time.Now().UTC().Truncate(time.Second),
 		Dates:   support.Date(),
-		Servers: crew.Look(ctx, servers),
+		Servers: found,
+	}, err
+}
+
+// show makes every form of the report about one server and keeps none.
+func show(one *server.Server) error {
+	alone := &report.Report{Servers: []*server.Server{one}}
+	alone.Text(false)
+
+	if _, err := alone.JSON(); err != nil {
+		return fmt.Errorf("report: %w", err)
 	}
+
+	if _, err := page.HTML(alone); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+
+	return nil
 }
 
 // tell writes the report in every form that was asked for.
@@ -244,7 +273,7 @@ func (s *settings) print() (text string, printed bool, err error) {
 	case s.version:
 		return "fleetnote " + version() + "\n", true, nil
 	case s.showScript:
-		return probe.New(nil, nil).Script(), true, nil
+		return probe.New(probe.Options{Limit: s.timeout}).Script(), true, nil
 	case s.manual:
 		return manual(), true, nil
 	case s.completions != "":

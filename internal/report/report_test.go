@@ -14,7 +14,11 @@ import (
 	"github.com/umpty/fleetnote/internal/words"
 )
 
-const root = "root"
+const (
+	root     = "root"
+	noneSeen = "none seen"
+	noAnswer = "no answer"
+)
 
 func now() time.Time {
 	return time.Date(2026, time.December, 27, 12, 0, 0, 0, time.UTC)
@@ -64,11 +68,12 @@ func full(t *testing.T) *server.Server {
 		Ports: []server.Port{{Port: 22, Protocol: "tcp", Program: "sshd", Open: true}, {Port: 53, Protocol: "udp"}},
 		Users: []server.User{
 			{Name: root, Admin: root},
-			{Name: "ops", Admin: "group sudo", Password: "set", Keys: []server.Key{{}, {}}},
-			{Name: "old", Password: "none", Expired: true, Keys: []server.Key{}},
+			{Name: "ops", Admin: "group sudo", Password: "set", SSHPassword: new(true), Keys: []server.Key{{}, {}}},
+			{Name: "old", Password: "none", SSHPassword: new(false), Expired: true, Keys: []server.Key{}},
 		},
+		SSH:     &server.SSH{Limits: []string{"allowusers ops"}},
 		Backups: []server.Backup{{Name: "restic.timer", Last: before(5 * time.Hour)}, {Name: "/srv", Note: "there is nothing at this path"}},
-		Unread:  []server.Unread{{What: "a", Why: "it needs root"}, {What: "b", Why: "no answer"}, {What: "c", Why: "it needs root"}},
+		Unread:  []server.Unread{{What: "a", Why: "it needs root"}, {What: "b", Why: noAnswer}, {What: "c", Why: "it needs root"}},
 		Findings: []server.Finding{
 			{Level: server.Fault, Topic: server.TopicJobs, Text: "x failed"}, {Level: server.Notice, Topic: server.TopicRestart, Text: "a restart is needed"},
 		},
@@ -92,7 +97,7 @@ func TestWritesAServer(t *testing.T) {
   memory        2.0 GiB of 8.0 GiB left, swap 1.0 GiB of 1.0 GiB left
   containers    1 running, 1 not, oldest image job of 20 days ago
   ports         22/tcp sshd; only local 53/udp
-  users         root (keys not known), ops (group sudo, 2 keys, password), old (no key, empty password, expired)
+  users         root (keys not known), ops (group sudo, 2 keys, password also over SSH), old (no key, empty password not over SSH, expired); over SSH with allowusers ops
   backup        restic.timer 5 hours ago, /srv there is nothing at this path
   not read      a, c: it needs root
                 b: no answer
@@ -142,10 +147,10 @@ func TestWritesOtherFacts(t *testing.T) {
 		{Topic: server.TopicSupport, Text: "rolling, for as long as it is updated"},
 		{Topic: server.TopicUpdates, Text: "1 waiting, apk does not tell which are for security"},
 		{Topic: server.TopicRestart, Text: "not needed"},
-		{Topic: server.TopicCertificates, Text: "none seen"},
+		{Topic: server.TopicCertificates, Text: noneSeen},
 		{Topic: server.TopicJobs, Text: "2 scheduled jobs, failed services not known"},
 		{Topic: server.TopicContainers, Text: "none"},
-		{Topic: server.TopicBackup, Text: "none seen"},
+		{Topic: server.TopicBackup, Text: noneSeen},
 		{Topic: server.TopicPorts, Text: "0/tcp, 1/tcp, 2/tcp, 3/tcp, 4/tcp, 5/tcp, 6/tcp, 7/tcp, 8/tcp, 9/tcp, 10/tcp, 11/tcp and 2 more"},
 	} {
 		if !slices.Contains(report.Facts(one), want) {
@@ -161,11 +166,51 @@ func TestWritesOtherFacts(t *testing.T) {
 	}
 }
 
+func TestDoesNotSayNoneWithoutALook(t *testing.T) {
+	t.Parallel()
+
+	one := full(t)
+	one.Updates = &server.Updates{Missing: []string{"a", "b"}}
+	one.Containers = []server.Container{}
+	one.Jobs = []server.Job{}
+	one.Unread = []server.Unread{{Topic: server.TopicContainers}, {Topic: server.TopicJobs}}
+
+	for _, want := range []report.Fact{
+		{Topic: server.TopicUpdates, Text: "at least 0 waiting, 2 lists missing"},
+		{Topic: server.TopicContainers, Text: noneSeen},
+		{Topic: server.TopicJobs, Text: "0 scheduled jobs seen, 1 failed service"},
+	} {
+		if !slices.Contains(report.Facts(one), want) {
+			t.Errorf("facts = %+v, want %+v in it", report.Facts(one), want)
+		}
+	}
+}
+
+func TestCountsWhatNobodyReads(t *testing.T) {
+	t.Parallel()
+
+	one := full(t)
+	one.ComparedWith = before(words.Day)
+
+	for i := range 150 {
+		one.Unread = append(one.Unread, server.Unread{What: strconv.Itoa(i), Why: noAnswer})
+		one.Changes = append(one.Changes, server.Change{Text: "x"})
+		one.Findings = append(one.Findings, server.Finding{Level: server.Notice, Text: "y"})
+	}
+
+	text := (&report.Report{Servers: []*server.Server{one}}).Text(false)
+	for _, want := range []string{"and 131 more: no answer\n", "changed       and 50 other things\n", "notice        and 52 others\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+}
+
 func TestCountsTheServers(t *testing.T) {
 	t.Parallel()
 
 	servers := []*server.Server{
-		{Name: "a", Failure: "no answer", Advice: "look"},
+		{Name: "a", Failure: noAnswer, Advice: "look"},
 		{Name: "b", Reached: true, Failure: "it broke off", Login: &server.Login{}, System: &server.System{}},
 		{Name: "c", Reached: true, Complete: true, Findings: []server.Finding{{Level: server.Notice}}},
 		{Name: "d", Reached: true, Complete: true, Findings: []server.Finding{{Level: server.Notice}, {Level: server.Fault}}},

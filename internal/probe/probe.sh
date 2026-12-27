@@ -4,50 +4,193 @@ LC_ALL=C
 TZ=UTC0
 export PATH LC_ALL TZ
 
+# The answer. Each part ends with the exit code of what wrote it and the most bytes that it may have.
 section() { printf '\n%s= %s\n' "$mark" "$1"; }
 item() { printf '\n%s> %s\n' "$mark" "$1"; }
-unread() { printf '\n%s! %s %s\n' "$mark" "$1" "$2"; }
-has() { command -v "$1" > /dev/null 2>&1; }
+ended() { printf '\n%s. %s %s\n' "$mark" "$1" "${2:-0}"; }
 
-if has timeout && timeout 1 true 2> /dev/null; then
+started=$(date +%s)
+left() { [ $(($(date +%s) - started)) -lt "$1" ]; }
+
+# A program from a snap makes a folder in the home of who starts it, so it counts as missing.
+has() {
+  found_at=$(command -v "$1" 2> /dev/null) || return 1
+  case "$(readlink -f "$found_at")" in */snap | /snap/*) return 1 ;; esac
+}
+
+# within SECONDS COMMAND... ends a command that takes too long, and starts none when the time for everything is over.
+if has timeout && timeout -k 1 1 true 2> /dev/null && [ "$(basename "$(readlink -f "$(command -v timeout)")")" != busybox ]; then
   within() {
     seconds=$1
     shift
-    timeout "$seconds" "$@" 2> /dev/null
+    if left "$limit"; then timeout -k 2 "$seconds" "$@" < /dev/null 2> /dev/null; else return 126; fi
   }
 else
+  # The one of busybox leaves a process that holds the output open for a second.
   within() {
+    seconds=$1
     shift
-    "$@" 2> /dev/null
+    left "$limit" || return 126
+    "$@" < /dev/null 2> /dev/null &
+    job=$!
+    (
+      exec > /dev/null 2>&1 3>&- 4>&-
+      while sleep 1; do
+        seconds=$((seconds - 1))
+        if [ "$seconds" -eq 0 ]; then kill "$job"; elif [ "$seconds" -lt -1 ]; then kill -9 "$job"; fi
+      done
+    ) &
+    guard=$!
+    wait "$job" 2> /dev/null
+    result=$?
+    kill "$guard" 2> /dev/null
+    wait "$guard" 2> /dev/null
+    return "$result"
   }
 fi
 
-# within answers 124 when the time is over, and 143 where busybox stops the program.
-late() { [ "$1" -eq 124 ] || [ "$1" -eq 143 ]; }
+# ask NAME SECONDS BYTES COMMAND... answers with what a command writes.
+ask() {
+  item "$1"
+  bytes=$3
+  waiting=$2
+  shift 3
+  { code=$({ { within "$waiting" "$@"; echo "$?" >&3; } | head -c "$bytes" >&4; } 3>&1); } 4>&1
+  ended "$code" "$bytes"
+}
 
-# Any user can put a pipe where a file is expected, and it would hold up everything behind it.
-show() {
-  [ -f "$1" ] && [ -r "$1" ] && within 5 head -c 65536 "$1"
+# keep SECONDS COMMAND... puts what a command writes in $kept and its exit code in $code.
+keep() {
+  waiting=$1
+  shift
+  kept=$(within "$waiting" "$@")
+  code=$?
 }
 
 root=$(id -u)
-systemd=
-if [ -d /run/systemd/system ] && has systemctl; then systemd=1; fi
+
+# Everything that opens a file goes through this. Links are followed by hand: one that an ordinary user made leads
+# root only to a file of that same user. The checks are made on the open file, so it cannot be exchanged after them.
+# shellcheck disable=SC2016
+reader='
+path=$1 bytes=$2 root=$3 how=$4
+at= rest=${path#/} theirs= hops=0
+while [ -n "$rest" ]; do
+  part=${rest%%/*}
+  case "$rest" in */*) rest=${rest#*/} ;; *) rest= ;; esac
+  case "$part" in
+    "" | .) continue ;;
+    ..) at=${at%/*}; continue ;;
+  esac
+  if [ -L "$at/$part" ]; then
+    hops=$((hops + 1))
+    [ "$hops" -le 20 ] || exit 45
+    if [ "$root" -eq 0 ]; then
+      who=$(stat -c %u "$at/$part")
+      if [ "$who" != 0 ]; then
+        [ -z "$theirs" ] || [ "$theirs" = "$who" ] || exit 45
+        theirs=$who
+      fi
+    fi
+    to=$(readlink "$at/$part") || exit 44
+    case "$to" in /*) at= rest=${to#/}${rest:+/$rest} ;; *) rest=$to${rest:+/$rest} ;; esac
+  else
+    if [ ! -e "$at/$part" ]; then
+      if [ -x "${at:-/}" ]; then exit 46; else exit 44; fi
+    fi
+    at=$at/$part
+  fi
+done
+[ -f "$at" ] || exit 43
+[ -r "$at" ] || exit 44
+exec 3< "$at" || exit 44
+[ "$(stat -L -c %s /dev/fd/3)" -le "$bytes" ] || exit 52
+if [ "$root" -eq 0 ]; then
+  set -- $(stat -L -c "%u %h %f" /dev/fd/3)
+  case "$3" in 8???) ;; *) exit 43 ;; esac
+  [ -z "$theirs" ] || [ "$theirs" = "$1" ] || exit 45
+  above=$(stat -c %u "${at%/*}/")
+  if [ "$above" != 0 ] && [ "$above" != "$1" ] && [ "$2" != 1 ]; then exit 45; fi
+fi
+if [ "$how" = sum ]; then
+  head -c "$bytes" <&3 | sha256sum
+else
+  exec head -c "$bytes" <&3
+fi
+'
+
+# A path below a mount on demand is left alone, because looking at it would mount it. So is one on a file system that
+# hangs, as one over the network does when its server is gone. $why is the reason.
+mounts=$(awk '{ print $2, $3 }' /proc/self/mounts 2> /dev/null)
+case "$mounts" in *" autofs"* | *" nfs"* | *" cifs"* | *" smb3"* | *" ceph"* | *" 9p"* | *" fuse"* | *" glusterfs"*) distant=1 ;; *) distant= ;; esac
+dead=
+barred() {
+  [ -n "$distant" ] || return 1
+  # shellcheck disable=SC2016
+  below=$(printf '%s\n' "$mounts" | awk -v path="$1/" '
+    { mount = $1 == "/" ? "/" : $1 "/"; if (index(path, mount) == 1 && length(mount) >= best) { best = length(mount); found = $2 " " $1 } }
+    END { print found }
+  ')
+  case "$below" in
+    autofs*) why=47 ;;
+    nfs* | cifs* | smb3* | ceph* | 9p* | fuse* | glusterfs*)
+      why=51
+      case "$dead" in *"|$below|"*) return 0 ;; esac
+      within 3 ls -d "$1" > /dev/null
+      case "$?" in
+        124 | 137 | 143) dead="$dead|$below|" ;;
+        126) why=126 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+open_file() {
+  if barred "$1"; then return "$why"; fi
+  within 5 sh -c "$reader" fleetnote "$1" "$2" "$root" "$3"
+}
+
+# file NAME PATH BYTES answers with a whole file, or with nothing when it is larger.
+file() {
+  item "$1"
+  open_file "$2" "$3" text
+  code=$?
+  ended "$code"
+}
+
+# active NAME reads from the control groups whether a service runs. Asking a socket or a bus could start one.
+active() {
+  for group in $(within 5 find /sys/fs/cgroup -maxdepth 6 -type d -name "$1"); do
+    if [ -n "$(cat "$group/cgroup.procs" "$group"/*/cgroup.procs 2> /dev/null | head -n 1)" ]; then return 0; fi
+  done
+  return 1
+}
+
+# systemctl of root talks to the manager itself, and that of a user to the bus.
+systemd=none
+if [ -d /run/systemd/system ] && has systemctl; then
+  if [ "$root" -eq 0 ] || active dbus.service || active dbus-broker.service; then systemd=yes; else systemd=bus; fi
+fi
 
 section login
-printf '%s\n%s\n' "$root" "$(id -un)"
+printf '%s\n%s\n' "$root" "${LOGNAME:-$(id -un)}"
+ended 0
 
 section system
 uname -s
 uname -r
 uname -v
 uname -m
-item release
-show /etc/os-release || show /usr/lib/os-release
-item debian
-show /etc/debian_version
+uname -n
+ended 0
+file release /etc/os-release 65536
+file "release of the vendor" /usr/lib/os-release 65536
+file debian /etc/debian_version 1024
 item extended
 if [ -f /etc/apt/sources.list.d/ubuntu-esm-infra.sources ] || [ -f /etc/apt/sources.list.d/ubuntu-esm-infra.list ]; then echo yes; fi
+ended 0
 item container
 container=
 if has systemd-detect-virt; then container=$(within 5 systemd-detect-virt --container); fi
@@ -57,13 +200,14 @@ if [ -z "$container" ] || [ "$container" = none ]; then
     container=docker
   elif [ -f /run/.containerenv ]; then
     container=podman
-  elif [ -r /run/systemd/container ]; then
-    container=$(show /run/systemd/container)
-  elif [ -r /run/host/container-manager ]; then
-    container=$(show /run/host/container-manager)
+  elif [ -f /run/systemd/container ]; then
+    container=$(open_file /run/systemd/container 100 text)
+  elif [ -f /run/host/container-manager ]; then
+    container=$(open_file /run/host/container-manager 100 text)
   fi
 fi
 printf '%s\n' "$container"
+ended 0
 
 if [ "$(uname -s)" != Linux ]; then
   section end
@@ -73,47 +217,52 @@ fi
 section clock
 date +%s
 awk '$1 == "btime" { print $2 }' /proc/stat 2> /dev/null
-item uptime
-show /proc/uptime
-item boot
-show /proc/sys/kernel/random/boot_id
+ended 0
+file uptime /proc/uptime 100
+file boot /proc/sys/kernel/random/boot_id 100
 
 section memory
 awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree):/ { print $1, $2 }' /proc/meminfo 2> /dev/null
+ended "$?"
 
 section disks
+ended 0
 while read -r device mount kind options _; do
   case "$kind" in
     ext[234] | xfs | btrfs | zfs | f2fs | jfs | reiserfs | bcachefs | nilfs2 | vfat | exfat | ntfs | ntfs3 | fuseblk | overlay) ;;
     nfs | nfs4 | cifs | smb3 | ceph | glusterfs | 9p | fuse.sshfs | fuse.glusterfs | fuse.rclone)
       item "network $kind $options"
       printf '%s\n%s\n' "$device" "$mount"
+      ended 0
       continue
       ;;
     *) continue ;;
   esac
   path=$(printf '%b.' "$(printf '%s' "$mount" | sed 's/\\\([0-7][0-7][0-7]\)/\\0\1/g')")
   path=${path%.}
-  [ -d "$path" ] || continue
+  # A file can be mounted as well, as containers do with /etc/hosts.
+  if within 5 test -f "$path"; then continue; fi
   item "local $kind $options"
   printf '%s\n%s\n' "$device" "$mount"
-  within 5 stat -f -c '%S %b %f %a %c %d' "$path" || unread disk "$?"
+  within 5 stat -f -c '%S %b %f %a %c %d' "$path"
+  ended "$?"
 done < /proc/self/mounts
 
 listening() {
-  awk 'FNR > 1 && ($4 == "0A" || $4 == "07" && $3 ~ /:0000$/) {
-    kind = FILENAME
-    sub(/.*\//, "", kind)
-    print kind, $2, $8, $10
-  }' /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6 2> /dev/null
+  for table in tcp tcp6 udp udp6; do
+    [ -e "/proc/net/$table" ] || continue
+    awk -v kind="$table" 'FNR > 1 && ($4 == "0A" || $4 == "07" && $3 ~ /:0000$/) { print kind, $2, $8, $10 }' "/proc/net/$table" 2> /dev/null || return 1
+  done
 }
 
 section ports
 ports=$(listening)
+code=$?
 printf '%s\n' "$ports"
+ended "$code"
 item programs
 # shellcheck disable=SC2012
-ls -l /proc/[0-9]*/fd 2> /dev/null | awk -v ports="$ports" '
+ls -ln /proc/[0-9]*/fd 2> /dev/null | awk -v ports="$ports" '
   BEGIN {
     count = split(ports, rows, "\n")
     for (row = 1; row <= count; row++) {
@@ -130,65 +279,77 @@ ls -l /proc/[0-9]*/fd 2> /dev/null | awk -v ports="$ports" '
     }
   }
 ' | while read -r process socket; do
-  if read -r name < "/proc/$process/comm"; then printf '%s %s\n' "$socket" "$name"; fi
+  if read -r name < "/proc/$process/comm"; then printf '%s %s %s\n' "$socket" "$process" "$name"; fi
 done 2> /dev/null
-item names
-awk -F: -v ids="$(printf '%s\n' "$ports" | awk '{ printf "%s ", $3 }')" '
-  BEGIN { count = split(ids, list, " "); for (i = 1; i <= count; i++) wanted[list[i]] = 1 }
-  $3 in wanted { print $3, $1 }
-' /etc/passwd 2> /dev/null
+ended 0
+
+# rpm and dnf write to their databases and lists when root asks them something, so nobody asks where that works.
+modest=
+if [ "$root" -eq 0 ] && has rpm && has setpriv; then
+  modest='setpriv --reuid 65534 --regid 65534 --clear-groups --'
+  # shellcheck disable=SC2086
+  within 10 $modest rpm -q rpm > /dev/null || modest=
+fi
 
 section updates
+ended 0
 if has apt-cache && has dpkg-query; then
-  item apt
-  stat -c %Y /var/lib/apt/lists/partial /var/lib/apt/periodic/update-success-stamp 2> /dev/null
-  if ls /var/lib/apt/lists/*Release > /dev/null 2>&1; then
-    quiet='-o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1'
-    # shellcheck disable=SC2086
-    names=$(within 30 apt list --upgradable $quiet) || unread updates "$?"
-    names=$(printf '%s\n' "$names" | awk -F/ 'NF > 1 && !/^Listing/ { print $1 }' | sort -u)
-    item policy
-    # shellcheck disable=SC2086
-    if [ -n "$names" ]; then within 30 apt-cache $quiet policy $names || unread updates "$?"; fi
-  else
-    unread updates lists
-  fi
+  # Without these settings it writes its caches again.
+  quiet='-o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= -o Debug::NoLocking=1'
+  lists=/var/lib/apt/lists
+  # shellcheck disable=SC2086
+  ask apt 20 1048576 apt-get $quiet --print-uris update
+  # apt sets the time of the change of a list that it asked for, also when the answer was that it is the same. Others
+  # can do that too, but the folder for parts tells when apt tried it last.
+  # shellcheck disable=SC2016
+  ask times 5 1048576 sh -c 'stat -c "%Y %n" "$1/partial"; stat -c "%Z %n" "$1"/*Release; true' fleetnote "$lists"
+  ask files 5 1048576 ls "$lists"
+  # shellcheck disable=SC2016
+  ask offered 10 4194304 sh -c 'awk "NF == 3 && \$2 > 0 && \$3 ~ /(^|\\/)Packages\$/ && \$3 !~ /installer/ && !seen[FILENAME, \$3]++ { print FILENAME, \$3 }" "$1"/*Release; true' fleetnote "$lists"
+  # shellcheck disable=SC2086
+  keep 30 apt list --upgradable $quiet
+  item names
+  names=$(printf '%s\n' "$kept" | awk -F/ 'NF > 1 && !/^Listing/ { print $1 }' | sort -u)
+  printf '%s\n' "$names"
+  ended "$code"
+  # shellcheck disable=SC2086
+  if [ -n "$names" ]; then ask policy 30 8388608 apt-cache $quiet policy $names; fi
 elif has dnf5; then
-  item dnf5
-  stat -c '%Y %n' /var/cache/libdnf5/*/repodata/*primary.xml* 2> /dev/null
-  ls /var/cache/libdnf5/*/repodata/*updateinfo* 2> /dev/null
-  if ls /var/cache/libdnf5/*/repodata/repomd.xml > /dev/null 2>&1; then
-    # Without these settings it copies the cache to the home directory and writes a log.
-    quiet='-q -C --setopt=build_cache=0 --setopt=cachedir=/var/cache/libdnf5 --setopt=logdir=/proc'
-    item all
-    # shellcheck disable=SC2086
-    within 30 dnf5 $quiet check-upgrade --json
-    code=$?
-    [ "$code" -eq 0 ] || [ "$code" -eq 100 ] || unread updates "$code"
-    item security
-    # shellcheck disable=SC2086
-    within 30 dnf5 $quiet check-upgrade --security --json
-    code=$?
-    [ "$code" -eq 0 ] || [ "$code" -eq 100 ] || unread updates "$code"
-    item installed
-    within 20 rpm -qa --qf '%{NAME} %{ARCH} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n'
-  else
-    unread updates lists
-  fi
+  # Without these settings it copies the cache to the home directory and writes a log.
+  quiet='-q -C --setopt=build_cache=0 --setopt=cachedir=/var/cache/libdnf5 --setopt=logdir=/proc'
+  # A file about a repository can be closed to others.
+  who=$modest
+  if [ -n "$(within 10 find /etc/dnf /etc/yum.repos.d /var/cache/libdnf5 \( -type d ! -perm -5 -o -type f ! -perm -4 \) | head -n 1)" ]; then who=; fi
+  # shellcheck disable=SC2086
+  ask dnf5 20 1048576 $who dnf5 $quiet repo list --json
+  # shellcheck disable=SC2016
+  ask times 5 1048576 sh -c 'stat -c "%Y %n" /var/cache/libdnf5/*/repodata/*; true'
+  # shellcheck disable=SC2086
+  ask all 30 4194304 $who dnf5 $quiet check-upgrade --json
+  # shellcheck disable=SC2086
+  ask security 30 4194304 $who dnf5 $quiet check-upgrade --security --json
+  # shellcheck disable=SC2086
+  ask installed 20 4194304 $modest rpm -qa --qf '%{NAME} %{ARCH} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n'
 elif has dnf; then
-  item dnf
-  stat -c '%Y %n' /var/cache/dnf/*/repodata/*primary.xml* 2> /dev/null
-  if ls /var/cache/dnf/*/repodata/repomd.xml > /dev/null 2>&1; then
-    python=/usr/libexec/platform-python
-    [ -x "$python" ] || python=python3
-    item packages
-    # The command itself writes logs and locks. Its library does not have to.
-    within 30 "$python" -I -B -c '
-import sys
+  python=/usr/libexec/platform-python
+  [ -x "$python" ] || python=python3
+  # The command itself writes logs and locks. Its library does not have to.
+  ask dnf 40 4194304 "$python" -I -B -c '
+import glob, os
 import dnf, dnf.const, dnf.lock, dnf.rpm, dnf.yum.misc
 class Lock:
     def __enter__(self): return self
     def __exit__(self, *_): return False
+# The library writes to the database and to the lists that it reads, unless it has no right to.
+if os.getuid() == 0:
+    needed = []
+    for place in ("/etc/dnf/*", "/etc/dnf/vars/*", "/etc/yum/vars/*", "/etc/yum.repos.d/*", "/var/lib/rpm/*", "/var/cache/dnf/*/repodata/*"):
+        needed += [name for name in glob.glob(place) if os.path.isfile(name)]
+    os.setgroups([]); os.setegid(65534); os.seteuid(65534)
+    try:
+        for name in needed: open(name, "rb").close()
+    except OSError:
+        os.seteuid(0); os.setegid(0)
 dnf.const.LOG_HAWKEY = "null"
 dnf.lock.build_metadata_lock = lambda *_, **__: Lock()
 dnf.yum.misc.getCacheDir = lambda *_, **__: "/var/cache/dnf"
@@ -200,9 +361,18 @@ base.conf.cacheonly = 1
 base.conf.substitutions["releasever"] = dnf.rpm.detect_releasever("/")
 base.conf.substitutions.update_from_etc("/")
 base.read_all_repos()
+wanted = [repo.id for repo in base.repos.iter_enabled()]
+def primary(repo):
+    try: return repo._repo.getMetadataPath("primary")
+    except Exception: return ""
+# One list that is missing would stop the reading of the others, unless a setting says to skip it.
+for name in wanted: base.repos[name].skip_if_unavailable = True
 base.fill_sack_from_repos_in_cache(load_system_repo=True)
-if any(repo._repo.getMetadataPath("updateinfo") for repo in base.repos.iter_enabled()):
-    print("advisories")
+for name in wanted:
+    path = primary(base.repos[name]) if base.repos[name].enabled else ""
+    if path and os.path.exists(path): print("list", name, int(os.stat(path).st_mtime))
+    else: print("missing", name)
+if any(repo._repo.getMetadataPath("updateinfo") for repo in base.repos.iter_enabled()): print("advisories")
 query = base.sack.query().filterm(upgrades_by_priority=True).filterm(arch__neq=["src", "nosrc"])
 urgent = set(str(package) for package in query.filter(advisory_type__eqg__gt__upgrade="security"))
 urgent = set(name.rsplit("-", 2)[0] + "." + name.rsplit(".", 1)[1] for name in urgent)
@@ -210,127 +380,414 @@ installed = dict(((package.name, package.arch), package.evr) for package in base
 for package in query.latest():
     key = package.name + "." + package.arch
     print("package", key, installed.get((package.name, package.arch), "-"), package.evr, key in urgent)
-' || unread updates "$?"
-  else
-    unread updates lists
-  fi
+print("whole")
+'
 elif has apk; then
-  item apk
-  stat -L -c %Y /etc/apk/cache/APKINDEX.* /var/cache/apk/APKINDEX.* 2> /dev/null
-  item list
-  if has timeout; then timeout 30 apk --no-network list -u 2>&1; else apk --no-network list -u 2>&1; fi
+  # shellcheck disable=SC2016
+  ask apk 5 1048576 sh -c 'cat /etc/apk/repositories /etc/apk/repositories.d/*; true'
+  # shellcheck disable=SC2016
+  ask times 5 1048576 sh -c 'stat -L -c "%Y %n" /etc/apk/cache/APKINDEX.* /var/cache/apk/APKINDEX.*; true'
+  # The names of lists that are missing are in its warnings.
+  ask list 30 4194304 sh -c 'exec apk --no-network list -u 2>&1'
 elif has pacman; then
-  item pacman
-  stat -c %Y /var/lib/pacman/sync /var/lib/pacman/sync/*.db 2> /dev/null
-  if ls /var/lib/pacman/sync/*.db > /dev/null 2>&1; then
-    item list
-    within 30 pacman -Qu
-    code=$?
-    if late "$code"; then unread updates "$code"; fi
-  else
-    unread updates lists
-  fi
+  ask pacman 10 65536 pacman-conf --repo-list
+  # shellcheck disable=SC2016
+  ask times 5 1048576 sh -c 'stat -c "%Y %n" /var/lib/pacman/sync/*.db; true'
+  ask list 30 4194304 pacman -Qu
 fi
 
 section restart
 if [ -f /run/reboot-required ] || [ -f /var/run/reboot-required ]; then echo required; fi
-item packages
-head -c 4096 /run/reboot-required.pkgs 2> /dev/null
-item modules
-ls /lib/modules 2> /dev/null
-item kernels
+ended 0
+file packages /run/reboot-required.pkgs 65536
+ask modules 5 65536 ls /lib/modules
 if has dpkg-query; then
   # shellcheck disable=SC2016
-  within 20 dpkg-query -W -f '${db:Status-Status} ${Package} ${Version}\n' 'linux-image-*'
+  ask kernels 20 1048576 dpkg-query -W -f '${db:Status-Status} ${Package} ${Version}\n' 'linux-image-*'
 fi
-item since
 if has rpm; then
-  within 20 rpm -q --qf '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' \
-    kernel kernel-core kernel-rt kernel-rt-core kernel-default glibc systemd dbus dbus-daemon dbus-broker linux-firmware openssl-libs gnutls |
-    grep '^[0-9]'
+  # shellcheck disable=SC2086
+  ask since 20 1048576 $modest rpm -q --qf '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' \
+    kernel kernel-core kernel-rt kernel-rt-core kernel-default glibc systemd dbus dbus-daemon dbus-broker linux-firmware openssl-libs gnutls
+fi
+
+section jobs
+printf '%s\n' "$systemd"
+ended 0
+if [ "$systemd" = yes ]; then
+  keep 20 systemctl list-units --state=failed --plain --no-legend --no-pager --full
+  item failed
+  failed=$(printf '%s\n' "$kept" | awk '{ print $1 }')
+  printf '%s\n' "$failed"
+  ended "$code"
+  set -f
+  # shellcheck disable=SC2086
+  if [ -n "$failed" ]; then ask "failed units" 20 4194304 systemctl show --no-pager -p Id,Description,Result,StateChangeTimestamp -- $failed; fi
+  keep 20 systemctl show --no-pager -p Id,ActiveState,Triggers,NextElapseUSecRealtime,NextElapseUSecMonotonic,LastTriggerUSec -- '*.timer'
+  item timers
+  printf '%s\n' "$kept"
+  ended "$code"
+  services=$(printf '%s\n' "$kept" | sed -n 's/^Triggers=//p')
+  # shellcheck disable=SC2086
+  if [ -n "$services" ]; then ask services 20 4194304 systemctl show --no-pager -p Id,Result,ExecMainStatus,ExecMainExitTimestamp -- $services; fi
+  set +f
+elif [ -d /run/openrc ]; then
+  item openrc
+  if [ -d /run/openrc/failed ]; then ls /run/openrc/failed; fi
+  ended "$?"
+fi
+for table in /etc/crontab /etc/cron.d/*; do
+  if [ -e "$table" ]; then file "table $table" "$table" 1048576; fi
+done
+if [ -d /etc/cron.d ] && { [ ! -r /etc/cron.d ] || [ ! -x /etc/cron.d ]; }; then
+  item "tables /etc/cron.d"
+  ended 44
+fi
+if [ -e /etc/anacrontab ]; then file anacron /etc/anacrontab 1048576; fi
+closed=
+# The table of a user who is not root can be closed to that user as well, and then only crontab shows it.
+mine=
+if [ "$root" -ne 0 ] && has crontab; then
+  mine=$(id -un)
+  ask own 5 1048576 sh -c 'exec crontab -l 2>&1'
+fi
+for folder in /var/spool/cron/crontabs /var/spool/cron/tabs /var/spool/cron /etc/crontabs; do
+  [ -d "$folder" ] && [ ! -L "$folder" ] || continue
+  if [ -r "$folder" ] && [ -x "$folder" ]; then
+    for table in "$folder"/*; do
+      # busybox leaves a note for its cron there.
+      case "${table##*/}" in cron.update | "$mine") continue ;; esac
+      if [ -e "$table" ] && [ ! -d "$table" ]; then file "user ${table##*/}" "$table" 1048576; fi
+    done
+  else
+    closed=1
+  fi
+done
+if [ -n "$closed" ]; then
+  item crontabs
+  ended 44
+fi
+for folder in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/periodic/15min /etc/periodic/hourly /etc/periodic/daily /etc/periodic/weekly /etc/periodic/monthly; do
+  [ -d "$folder" ] || continue
+  if [ ! -r "$folder" ] || [ ! -x "$folder" ]; then
+    item "folder $folder"
+    ended 44
+    continue
+  fi
+  for script in "$folder"/*; do
+    if [ -f "$script" ] && [ -x "$script" ]; then
+      item "script $script"
+      open_file "$script" 16777216 sum
+      ended "$?"
+    fi
+  done
+done
+
+section containers
+ended 0
+# Only the program itself can be asked. In its place podman has a script that starts podman.
+genuine() { has docker && [ "$(head -c 4 "$(readlink -f "$(command -v docker)")" 2> /dev/null | tail -c 3)" = ELF ]; }
+daemon=$(
+  for process in /proc/[0-9]*; do
+    if read -r name < "$process/comm"; then
+      case "$name" in dockerd | rootlesskit) echo "$name $(stat -c %u "$process")" ;; esac
+    fi
+  done 2> /dev/null
+)
+case "$daemon" in *rootlesskit*) item "docker rootless"; ended 0 ;; esac
+if [ -S /var/run/docker.sock ] || has docker || [ -n "$daemon" ]; then
+  runs=
+  case "$systemd:$daemon" in
+    none:*"dockerd 0"*) runs=1 ;;
+    none:*) ;;
+    *) if active docker.service || active snap.docker.dockerd.service; then runs=1; fi ;;
+  esac
+  if [ -L /var/run/docker.sock ] && [ ! -d /var/lib/docker ]; then
+    :
+  elif [ -z "$runs" ]; then
+    if genuine || [ -d /var/lib/docker ]; then
+      item "docker stopped"
+      ended 0
+    fi
+  elif [ ! -w /var/run/docker.sock ]; then
+    item "docker closed"
+    ended 44
+  elif ! genuine; then
+    item "docker missing"
+    ended 0
+  else
+    program=$(command -v docker)
+    moby() { within 20 "$program" --host unix:///var/run/docker.sock "$@"; }
+    ids=$(moby ps -a -q --no-trunc)
+    code=$?
+    item docker
+    # shellcheck disable=SC2086
+    if [ "$code" -eq 0 ] && [ -n "$ids" ]; then
+      moby inspect --type container --format \
+        '{{.Name}}|{{.Config.Image}}|{{.Image}}|{{.State.Status}}|{{.State.StartedAt}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' $ids
+      code=$?
+    fi
+    ended "$code"
+    # shellcheck disable=SC2086
+    if [ "$code" -eq 0 ] && [ -n "$ids" ]; then
+      item "docker images"
+      images=$(moby inspect --type container --format '{{.Image}}' $ids | sort -u)
+      moby image inspect --format '{{.Id}}|{{.Created}}' $images
+      ended "$?"
+    fi
+  fi
+fi
+# podman cannot be asked without a trace: it makes locks, databases and a process that stays. Its files tell the same.
+storage() {
+  for driver in overlay vfs btrfs zfs; do
+    folder=$2/$driver-containers
+    [ -d "$folder" ] || continue
+    file "podman $1 $folder" "$folder/containers.json" 16777216
+    file "volatile $1 $folder" "$folder/volatile-containers.json" 16777216
+    file "images $1 $folder" "$2/$driver-images/images.json" 16777216
+    # Its place depends on the version.
+    for id in $running; do
+      for health in "$3/$driver-containers/$id/healthcheck.log" "$folder/$id/userdata/healthcheck.log"; do
+        if [ -f "$health" ]; then
+          file "health $folder/$id" "$health" 1048576
+          break
+        fi
+      done
+    done
+  done
+}
+monitors=$(
+  for process in /proc/[0-9]*; do
+    if read -r name < "$process/comm" && [ "$name" = conmon ]; then
+      printf '%s ' "$(stat -c %u "$process")"
+      awk '{ sub(/^.*\) /, ""); printf "%s ", $20 }' "$process/stat"
+      tr '\0\n' '  ' < "$process/cmdline" | sed -n 's/.* -c \([0-9a-f]\{64\}\) .*/\1/p'
+      echo
+    fi
+  done 2> /dev/null
+)
+item conmon
+printf '%s\n' "$monitors"
+ended 0
+running=$(printf '%s\n' "$monitors" | awk 'NF == 3 { print $3 }')
+shared=
+if [ -f /etc/containers/storage.conf ]; then
+  shared=$(open_file /etc/containers/storage.conf 1048576 text | sed -n 's/^[ \t]*graphroot[ \t]*=[ \t]*"\(.*\)".*/\1/p' | tail -n 1)
+fi
+shared=${shared:-/var/lib/containers/storage}
+if [ -d "$shared" ] && [ -x "$shared" ]; then
+  storage root "$shared" /run/containers/storage
+elif [ -d "$shared" ] || { [ -d "${shared%/*}" ] && [ ! -x "${shared%/*}" ]; }; then
+  item "podman root $shared"
+  ended 44
+fi
+
+section users
+ended 0
+file passwd /etc/passwd 4194304
+file group /etc/group 4194304
+file nsswitch /etc/nsswitch.conf 65536
+# The Red Hat family names it in that file also where nobody uses it.
+if ! has sssd || { [ "$root" -eq 0 ] && [ -z "$(ls /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf 2> /dev/null)" ]; }; then
+  item "no sssd"
+  ended 0
+fi
+if [ "$root" -eq 0 ]; then
+  item passwords
+  # A hash never leaves the server.
+  awk -F: '{ print $1 ":" ($2 == "" ? "none" : $2 ~ /^[$_]/ || length($2) == 13 ? "set" : "locked") ":" $8 }' /etc/shadow 2> /dev/null
+  ended "$?"
+  if [ -e /etc/doas.conf ] || [ -d /etc/doas.d ]; then
+    item doas
+    ended 0
+  fi
+  rules=
+  # The one that is written in Rust has a file of its own when somebody made it.
+  case "$(readlink -f "$(command -v sudo)")" in */cargo/*) own=/etc/sudoers-rs ;; *) own= ;; esac
+  for one in $own /etc/sudoers /usr/etc/sudoers; do
+    if [ -z "$rules" ] && [ -e "$one" ]; then rules=$one; fi
+  done
+  converter=cvtsudoers
+  has "$converter" || converter=cvtsudoers.ws
+  if [ -n "$rules" ] && has "$converter"; then
+    ask sudoers 10 4194304 "$converter" -e -f json "$rules"
+  elif [ -n "$rules" ] || has sudo; then
+    item sudoers
+    ended 127
+  fi
+  if has sshd; then
+    # It starts itself again, and needs its full path for that.
+    server=$(command -v sshd)
+    ask sshd 5 65536 "$server" -T
+    for one in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf /usr/etc/ssh/sshd_config /usr/etc/ssh/sshd_config.d/*.conf; do
+      if [ -e "$one" ]; then file "sshd settings" "$one" 1048576; fi
+    done
+  fi
+fi
+users=$(open_file /etc/passwd 4194304 text)
+# Thousands of users may not take the time of everything else.
+until=$(($(date +%s) - started + 15))
+printf '%s\n' "$users" | while IFS=: read -r name _ id _ _ home shell; do
+  case "$name" in "" | [-+#]*) continue ;; esac
+  case "$shell" in */nologin | */false | */sync | */shutdown | */halt) login= ;; *) login=1 ;; esac
+  if barred "$home"; then
+    if [ -n "$login" ]; then
+      item "keys $name"
+      ended "$why"
+    fi
+    continue
+  fi
+  if [ "$root" -eq 0 ] || [ "$id" = "$root" ]; then
+    if [ "$home" != / ] && [ -d "$home/.local/share/containers/storage" ]; then storage "$name" "$home/.local/share/containers/storage" "/run/user/$id/containers"; fi
+  fi
+  [ -n "$login" ] || continue
+  if ! left "$limit"; then
+    item "keys $name"
+    ended 126
+    continue
+  fi
+  if [ -d "$home" ] && [ -x "$home" ] && [ ! -e "$home/.ssh" ] && [ ! -L "$home/.ssh" ]; then
+    item "keys $name"
+    ended 46
+  else
+    file "keys $name" "$home/.ssh/authorized_keys" 4194304
+    if [ "$code" != 44 ]; then file "keys $name" "$home/.ssh/authorized_keys2" 4194304; fi
+  fi
+  if [ "$root" -ne 0 ] || ! has sshd; then
+    :
+  elif left "$until"; then
+    ask "sshd $name" 5 65536 "$server" -T -C "user=$name,host=client.invalid,addr=192.0.2.1"
+  else
+    item "sshd $name"
+    ended 126
+  fi
+done
+
+section certificates
+ended 0
+configs=
+for folder in /etc/nginx /etc/apache2 /etc/httpd /etc/haproxy /etc/caddy /etc/dovecot /etc/postfix/main.cf /etc/letsencrypt/live; do
+  if [ -e "$folder" ]; then
+    if [ -r "$folder" ] && { [ ! -d "$folder" ] || [ -x "$folder" ]; }; then
+      configs="$configs $folder"
+    else
+      item "folder $folder"
+      ended 44
+    fi
+  fi
+done
+if [ -d /etc/letsencrypt ] && [ ! -x /etc/letsencrypt ]; then
+  item "folder /etc/letsencrypt"
+  ended 44
+fi
+found=
+if [ -n "$configs" ]; then
+  # shellcheck disable=SC2086
+  keep 10 find -L $configs -maxdepth 5 \( -name 'sites-available*' -o -name '*-available' \) -prune -o \
+    -type f ! -name '*.pem' ! -name '*.key' ! -name '*.crt' \
+    ! -name '*~' ! -name '*.bak' ! -name '*.old' ! -name '*.orig' ! -name '*.save' ! -name '*.disabled' ! -name '*.dpkg-*' ! -name '*.rpm*' ! -name '*.sw?' -print
+  item search
+  ended "$code"
+  found=$(
+    printf '%s\n' "$kept" | while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      printf '\n%s%s\n' "$mark" "$path"
+      open_file "$path" 2097152 text
+      printf '\n%s! %s %s\n' "$mark" "$?" "$path"
+    done | awk -v mark="$mark" '
+      function place(path, base) {
+        gsub(/["\047<,]/, "", path)
+        if (path == "" || path ~ /[$%{]/ || path ~ /^data:/) return
+        if (path !~ /^\//) path = base "/" path
+        say("file " path)
+      }
+      # A snippet of nginx counts only when a setting includes it.
+      function say(text) {
+        if (source ~ /^\/etc\/nginx\/snippets\//) snippets[source] = snippets[source] text "\n"
+        else print text
+      }
+      function names(from, to, word) {
+        for (; from <= to; from++) {
+          word = tolower(words[from])
+          gsub(/["\047,]/, "", word)
+          sub(/^https?:\/\//, "", word)
+          sub(/:[0-9]+$/, "", word)
+          if (word ~ /^[a-z0-9][a-z0-9.-]*\.[a-z0-9-]*[a-z][a-z0-9-]*$/) say("name " word)
+        }
+      }
+      function include(path, name) {
+        gsub(/["\047]/, "", path)
+        name = path
+        sub(/.*\//, "", name)
+        if (path ~ /snippets\//) included[name] = 1
+        else if (path ~ /^\// && path !~ /^\/etc\/(nginx|apache2|httpd|haproxy|caddy|dovecot|letsencrypt)\// && path !~ /^\/(usr|etc)\/(share|lib)/) print "outside " path
+      }
+      index($0, mark "!") == 1 {
+        split($0, words, " ")
+        if (words[2] != 0) print "closed " words[2] " " substr($0, length(mark) + length(words[2]) + 4)
+        next
+      }
+      index($0, mark) == 1 { source = substr($0, length(mark) + 1); next }
+      {
+        line = $0
+        sub(/^[ \t]*#.*/, "", line)
+        parts = split(line, part, /[;]/)
+        for (p = 1; p <= parts; p++) {
+          gsub(/=/, " = ", part[p])
+          count = split(part[p], words, /[ \t{]+/)
+          first = 1
+          if (words[1] == "") first = 2
+          word = tolower(words[first])
+          if (word == "ssl_certificate") place(words[first + 1], "/etc/nginx")
+          else if (word == "sslcertificatefile") place(words[first + 1], source ~ /httpd/ ? "/etc/httpd" : "/etc/apache2")
+          else if (word == "smtpd_tls_cert_file" || word == "ssl_cert" || word == "ssl_server_cert_file") place(words[first + 2], "")
+          else if (word == "smtpd_tls_chain_files") { for (w = first + 2; w <= count; w++) place(words[w], "") }
+          else if (word == "bind" && source ~ /haproxy/) { for (w = first; w < count; w++) if (words[w] == "crt") place(words[w + 1], "/etc/haproxy") }
+          else if (word == "tls" && source ~ /caddy/ && words[first + 1] ~ /\//) place(words[first + 1], "/etc/caddy")
+          else if (word == "server_name" || word == "servername" || word == "serveralias") names(first + 1, count)
+          else if (word == "include" || word == "includeoptional" || word == "!include" || word == "!include_try") include(words[first + 1])
+          else if (source ~ /[Cc]addyfile/ && line ~ /^[^ \t].*[{][ \t]*$/) names(first, count)
+        }
+      }
+      END {
+        for (source in snippets) {
+          name = source
+          sub(/.*\//, "", name)
+          if (name in included || "*.conf" in included || "*" in included) printf "%s", snippets[source]
+        }
+        print "parsed"
+      }
+    '
+    for path in /etc/letsencrypt/live/*/cert.pem; do
+      if [ -e "$path" ]; then printf 'kept %s\n' "$path"; fi
+    done
+  )
+  item settings
+  printf '%s\n' "$found" | sed -n '/^closed /p; /^outside /p; /^parsed$/p'
+  ended 0
 fi
 
 pem() {
-  if [ -r "$1" ]; then
-    item "$2 $1"
-    # Only the first certificate, and never a line of a key that stands in the same file.
-    awk '
-      /^-----BEGIN CERTIFICATE-----/ { on = 1; next }
-      /^-----/ { if (on) exit; next }
-      on
-    ' "$1" 2> /dev/null | head -c 65536
-  elif [ -e "$1" ] || [ ! -x "${1%/*}" ]; then
-    unread certificate "$1"
-  fi
+  item "$2 $1"
+  # Only the first certificate, and never a line of a key that stands in the same file.
+  { code=$({ { open_file "$1" 1048576 text; echo "$?" >&3; } | awk '
+    /^-----BEGIN CERTIFICATE-----/ && !done { on = 1; next }
+    /^-----/ { if (on) done = 1; on = 0; next }
+    on
+  ' >&4; } 3>&1); } 4>&1
+  ended "$code"
 }
-
-section certificates
-configs=
-for folder in /etc/nginx /etc/apache2 /etc/httpd /etc/haproxy /etc/caddy /etc/dovecot /etc/postfix/main.cf /etc/letsencrypt/live; do
-  [ -e "$folder" ] || continue
-  if [ -r "$folder" ] && { [ ! -d "$folder" ] || [ -x "$folder" ]; }; then
-    configs="$configs $folder"
-  else
-    unread folder "$folder"
-  fi
-done
-if [ -d /etc/letsencrypt ] && [ ! -x /etc/letsencrypt ]; then unread folder /etc/letsencrypt; fi
-[ -z "$configs" ] || found=$(
-  # shellcheck disable=SC2086
-  find -L $configs -maxdepth 5 \( -name 'sites-available*' -o -name '*-available' \) -prune -o \
-    -type f -size -1024k ! -name '*.pem' ! -name '*.key' ! -name '*.crt' \
-    ! -name '*~' ! -name '*.bak' ! -name '*.old' ! -name '*.orig' ! -name '*.save' ! -name '*.disabled' ! -name '*.dpkg-*' ! -name '*.rpm*' ! -name '*.sw?' -exec awk '
-    function place(path, base) {
-      gsub(/["\047<,]/, "", path)
-      if (path == "" || path ~ /[$%{]/) return
-      if (path !~ /^\//) path = base "/" path
-      print "file", path
-    }
-    function names(from, to, word) {
-      for (; from <= to; from++) {
-        word = tolower(words[from])
-        gsub(/["\047,]/, "", word)
-        sub(/^https?:\/\//, "", word)
-        sub(/:[0-9]+$/, "", word)
-        if (word ~ /^[a-z0-9][a-z0-9.-]*\.[a-z0-9-]*[a-z][a-z0-9-]*$/) print "name", word
-      }
-    }
-    {
-      line = $0
-      sub(/^[ \t]*#.*/, "", line)
-      parts = split(line, part, /[;]/)
-      for (p = 1; p <= parts; p++) {
-        gsub(/=/, " = ", part[p])
-        count = split(part[p], words, /[ \t{]+/)
-        first = 1
-        if (words[1] == "") first = 2
-        word = tolower(words[first])
-        if (word == "ssl_certificate") place(words[first + 1], "/etc/nginx")
-        else if (word == "sslcertificatefile") place(words[first + 1], FILENAME ~ /httpd/ ? "/etc/httpd" : "/etc/apache2")
-        else if (word == "smtpd_tls_cert_file" || word == "ssl_cert" || word == "ssl_server_cert_file") place(words[first + 2], "/")
-        else if (word == "smtpd_tls_chain_files") { for (w = first + 2; w <= count; w++) place(words[w], "/") }
-        else if (word == "bind" && FILENAME ~ /haproxy/) { for (w = first; w < count; w++) if (words[w] == "crt") place(words[w + 1], "/etc/haproxy") }
-        else if (word == "tls" && FILENAME ~ /caddy/ && words[first + 1] ~ /\//) place(words[first + 1], "/etc/caddy")
-        else if (word == "server_name" || word == "servername" || word == "serveralias") names(first + 1, count)
-        else if (FILENAME ~ /[Cc]addyfile/ && line ~ /^[^ \t].*[{][ \t]*$/) names(first, count)
-      }
-    }
-    END { print "parsed" }
-  ' {} + 2> /dev/null
-  for path in /etc/letsencrypt/live/*/cert.pem; do
-    if [ -e "$path" ]; then printf 'kept %s\n' "$path"; fi
-  done
-)
-if [ -n "$configs" ]; then
-  # A line at the end shows that the search ran at all, so that an empty result means something.
-  case "$configs $found" in
-    " /etc/letsencrypt/live "* | *parsed*) ;;
-    *) unread configs "$configs" ;;
-  esac
-fi
-printf '%s\n' "${found:-}" | sort -u | head -n 200 | while read -r kind path; do
+printf '%s\n' "$found" | sort -u | while read -r kind path; do
   case "$kind" in file | kept) ;; *) continue ;; esac
-  if [ -d "$path" ]; then
+  if ! left "$limit"; then
+    item "$kind $path"
+    ended 126
+  elif ! barred "$path" && [ -d "$path" ]; then
+    if [ ! -r "$path" ] || [ ! -x "$path" ]; then
+      item "folder $path"
+      ended 44
+      continue
+    fi
     for one in "$path"/*; do
       if [ -f "$one" ]; then pem "$one" "$kind"; fi
     done
@@ -339,8 +796,34 @@ printf '%s\n' "${found:-}" | sort -u | head -n 200 | while read -r kind path; do
   fi
 done
 
-names=$(printf '%s\n' "${found:-}" | sed -n 's/^name //p' | sort -u | head -n 50)
-tls=$(printf '%s\n' "$ports" | awk '
+section backups
+ended 0
+backup() {
+  item "path $1"
+  if barred "$1"; then
+    ended "$why"
+    return
+  fi
+  if [ ! -e "$1" ]; then
+    parent=$(dirname "$1")
+    while [ ! -e "$parent" ]; do parent=$(dirname "$parent"); done
+    if [ -x "$parent" ]; then ended 46; else ended 44; fi
+    return
+  fi
+  keep 20 find -H "$1" -type f -exec stat -c '%Y %s' {} +
+  printf '%s\n' "$kept" | awk 'NF == 2 { count++; if ($1 >= last) { last = $1; size = $2 } } END { if (count) print last, size, count }'
+  ended "$code"
+}
+each_backup
+
+section still
+listening
+ended "$?"
+
+# Last, because a program that listens and does not answer takes time. What is not asked in that time is named.
+section shown
+ended 0
+addresses=$(printf '%s\n' "$ports" | awk '
   function byte(at) { return index("123456789ABCDEF", substr(address, at, 1)) * 16 + index("123456789ABCDEF", substr(address, at + 1, 1)) }
   BEGIN { split("01BB 443 01D1 465 027C 636 0355 853 03E1 993 03E3 995 20FB 8443", known, " "); for (i = 1; i < 15; i += 2) number[known[i]] = known[i + 1] }
   /^tcp/ {
@@ -349,186 +832,71 @@ tls=$(printf '%s\n' "$ports" | awk '
     sub(/.*:/, "", port)
     sub(/:.*/, "", address)
     if (!(port in number)) next
-    if (address ~ /^0+$/ || address == "0100007F" || address == "00000000000000000000000001000000") host = "127.0.0.1"
+    if (address ~ /^0+$/ || address == "0100007F") host = "127.0.0.1"
+    else if (address == "00000000000000000000000001000000") host = "[::1]"
     else if (length(address) == 8) host = byte(7) "." byte(5) "." byte(3) "." byte(1)
-    else next
-    if (address == "00000000000000000000000001000000") host = "[::1]"
-    print host ":" number[port]
+    else if (address ~ /^0000000000000000FFFF0000/) { address = substr(address, 25); host = byte(7) "." byte(5) "." byte(3) "." byte(1) }
+    else if (address ~ /^....80FE/) host = "other"
+    else {
+      host = "["
+      for (word = 0; word < 4; word++) {
+        part = substr(address, word * 8 + 1, 8)
+        host = host (word ? ":" : "") substr(part, 7, 2) substr(part, 5, 2) ":" substr(part, 3, 2) substr(part, 1, 2)
+      }
+      host = host "]"
+    }
+    print number[port], host
   }' | sort -u)
-if [ -n "$tls" ]; then
-  if has openssl; then
-    for address in $tls; do
-      for name in - $names $sites; do
-        if [ "$name" = - ]; then set --; else set -- -servername "$name"; fi
-        case "$name:${address##*:}" in -:* | *:443 | *:8443) ;; *) continue ;; esac
-        item "port ${address##*:} $name"
-        within 5 openssl s_client -connect "$address" "$@" < /dev/null | awk '
-          /^-----BEGIN CERTIFICATE-----/ { on = 1; next }
-          /^-----/ { if (on) exit; next }
-          on
-        '
-      done
-    done
-  else
-    for address in $tls; do unread openssl "${address##*:}"; done
-  fi
-fi
-
-section jobs
-if [ -n "$systemd" ]; then
-  item failed
-  failed=$(within 20 systemctl list-units --state=failed --plain --no-legend --no-pager --full | awk '{ print $1 }')
-  # shellcheck disable=SC2086
-  if [ -n "$failed" ]; then
-    set -f
-    within 20 systemctl show --no-pager -p Id,Description,Result,StateChangeTimestamp -- $failed
-    set +f
-  fi
-  item timers
-  timers=$(within 20 systemctl show --no-pager -p Id,ActiveState,Triggers,NextElapseUSecRealtime,NextElapseUSecMonotonic,LastTriggerUSec -- '*.timer') || unread jobs "$?"
-  printf '%s\n' "$timers"
-  item services
-  services=$(printf '%s\n' "$timers" | sed -n 's/^Triggers=//p')
-  # shellcheck disable=SC2086
-  if [ -n "$services" ]; then
-    set -f
-    within 20 systemctl show --no-pager -p Id,Result,ExecMainStatus,ExecMainExitTimestamp -- $services
-    set +f
-  fi
-elif [ -d /run/openrc ]; then
-  item openrc
-  ls /run/openrc/failed 2> /dev/null
-fi
-for table in /etc/crontab /etc/cron.d/*; do
-  [ -f "$table" ] || continue
-  if [ -r "$table" ]; then
-    item "table $table"
-    show "$table"
-  else
-    unread crontab "$table"
-  fi
-done
-crontabs=
-for folder in /var/spool/cron/crontabs /var/spool/cron /etc/crontabs; do
-  [ -d "$folder" ] && [ ! -L "$folder" ] || continue
-  if [ -r "$folder" ] && [ -x "$folder" ]; then
-    for table in "$folder"/*; do
-      if [ -f "$table" ]; then
-        item "user ${table##*/}"
-        show "$table"
+if [ -n "$addresses" ]; then
+  # A port that systemd holds for a service that sleeps is left alone, because a connection would start the service.
+  sleeping=
+  case "$systemd" in
+    yes)
+      keep 20 systemctl show --no-pager -p Id,SubState,Listen -- '*.socket'
+      if [ "$code" -eq 0 ]; then
+        sleeping=$(printf '%s\n' "$kept" | awk -v RS= '/(^|\n)SubState=listening(\n|$)/ { count = split($0, rows, "\n"); for (i = 1; i <= count; i++) if (rows[i] ~ /^Listen=.*\(Stream\)/) print rows[i] }')
+      else
+        sleeping=unknown
       fi
-    done
-  else
-    crontabs=closed
-  fi
-done
-if [ -n "$crontabs" ]; then
-  unread crontabs closed
-  if has crontab; then
-    item "user $(id -un)"
-    within 5 crontab -l
-  fi
-fi
-for folder in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/periodic/15min /etc/periodic/hourly /etc/periodic/daily /etc/periodic/weekly /etc/periodic/monthly; do
-  [ -d "$folder" ] || continue
-  item "folder ${folder##*[./]}"
-  for file in "$folder"/*; do
-    if [ -f "$file" ] && [ -x "$file" ]; then printf '%s\n' "${file##*/}"; fi
-  done
-done
-
-section containers
-engine() {
-  item "$1"
-  ids=$(within 20 "$1" ps -a -q --no-trunc)
-  code=$?
-  if [ "$code" -ne 0 ]; then
-    unread "$1" "$code"
-    return
-  fi
-  [ -n "$ids" ] || return
-  # shellcheck disable=SC2086
-  within 20 "$1" inspect --type container --format \
-    '{{.Name}}|{{.Config.Image}}|{{.Image}}|{{.State.Status}}|{{.State.StartedAt}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' $ids ||
-    unread "$1" "$?"
-  item "$1 images"
-  # shellcheck disable=SC2046,SC2086
-  within 20 "$1" image inspect --format '{{.Id}}|{{.Created}}' $(within 20 "$1" inspect --type container --format '{{.Image}}' $ids | sort -u)
-}
-if has docker || [ -S /var/run/docker.sock ]; then
-  if ! has docker; then
-    unread docker client
-  elif [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ] && [ -z "${DOCKER_HOST:-}" ]; then
-    unread docker closed
-  else
-    engine docker
-  fi
-fi
-if has podman && ! { has docker && [ "$(readlink -f "$(command -v docker)")" = "$(readlink -f "$(command -v podman)")" ]; }; then
-  # The first call for a user makes a storage, so only those who have one are asked.
-  if [ "$root" -eq 0 ] && [ -d /var/lib/containers/storage ]; then
-    engine podman
-  elif [ "$root" -ne 0 ] && [ -d "$HOME/.local/share/containers/storage" ]; then
-    engine podman
-  fi
-  if [ "$root" -ne 0 ]; then unread podman closed; else unread podman users; fi
-fi
-
-section users
-if has getent; then users=$(within 20 getent passwd); else users=$(show /etc/passwd); fi
-users=$(printf '%s\n' "$users" | awk -F: '
-  $7 !~ /\/(nologin|false|sync|shutdown|halt)$/ { print $1 ":" $3 ":" $4 ":" $6 ":" ($7 == "" ? "/bin/sh" : $7) }' | head -n 5000)
-printf '%s\n' "$users"
-rules=
-if [ "$root" -eq 0 ]; then
-  rules=$(cat /etc/sudoers /etc/sudoers.d/* 2> /dev/null | awk '/^[ \t]*[^#@ \t]+[ \t].*=/ && $1 !~ /^(Defaults|.*_Alias)/ { print $1 }')
-fi
-item groups
-if has getent; then within 20 getent group; else show /etc/group; fi | awk -F: -v rules="$rules" '
-  BEGIN {
-    count = split("%sudo\n%wheel\n%admin\n%docker\n%lxd\n%incus-admin\n" rules, list, "\n")
-    for (i = 1; i <= count; i++) wanted[list[i]] = 1
-  }
-  ("%" $1) in wanted { print $1 ":" $3 ":" $4 }
-'
-if [ "$root" -eq 0 ]; then
-  item passwords
-  awk -F: '{ print $1 ":" ($2 == "" ? "none" : $2 ~ /^[$_]/ || length($2) == 13 ? "set" : "locked") ":" $8 }' /etc/shadow 2> /dev/null
-  item sudoers
-  printf '%s\n' "$rules"
-  item sshd
-  # It starts itself again, and needs its full path for that.
-  if has sshd; then within 5 "$(command -v sshd)" -T | awk '{ $1 = tolower($1) } $1 ~ /^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authorizedkeysfile|authorizedkeyscommand|allowusers|denyusers|allowgroups|denygroups)$/'; fi
-fi
-printf '%s\n' "$users" | while IFS=: read -r name _ _ home _; do
-  [ -n "$name" ] || continue
-  for file in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
-    if [ -e "$file" ]; then
-      item "keys $name"
-      show "$file" || unread keys "$name"
+      ;;
+    bus) sleeping=unknown ;;
+  esac
+  names=$(printf '%s\n' "$found" | sed -n 's/^name //p' | sort -u)
+  asking=$(($(date +%s) - started + 20))
+  [ "$asking" -le "$limit" ] || asking=$limit
+  printf '%s\n' "$addresses" | while read -r port host; do
+    refused=
+    if [ "$host" = other ]; then
+      refused=48
+    elif [ "$sleeping" = unknown ]; then
+      refused=49
+    elif printf '%s\n' "$sleeping" | grep -Eq "[=:]$port \(Stream\)"; then
+      refused=50
+    elif ! has openssl; then
+      refused=127
     fi
+    for name in - $names $sites; do
+      if [ "$name" = - ]; then set --; else set -- -servername "$name"; fi
+      case "$name:$port" in -:* | *:443 | *:8443) ;; *) continue ;; esac
+      if [ -z "$refused" ] && ! left "$asking"; then refused=126; fi
+      item "port $port $name"
+      if [ -n "$refused" ]; then
+        ended "$refused"
+        if [ "$name" = - ] && [ "$refused" != 126 ]; then break; fi
+        continue
+      fi
+      shown=$(within 4 openssl s_client -connect "$host:$port" "$@")
+      code=$?
+      printf '%s\n' "$shown" | awk '
+        /^-----BEGIN CERTIFICATE-----/ && !done { on = 1; next }
+        /^-----/ { if (on) done = 1; on = 0; next }
+        on
+      '
+      ended "$code"
+      case "$code" in 124 | 137 | 143) refused=51 ;; esac
+    done
   done
-  if [ -d "$home" ] && { [ ! -x "$home" ] || { [ -d "$home/.ssh" ] && [ ! -x "$home/.ssh" ]; }; }; then unread keys "$name"; fi
-done
-
-section backups
-backup() {
-  item "path $1"
-  if [ ! -e "$1" ]; then
-    parent=$(dirname "$1")
-    while [ ! -e "$parent" ]; do parent=$(dirname "$parent"); done
-    if [ -x "$parent" ]; then echo missing; else echo closed; fi
-    return
-  fi
-  found=$(within 20 find -H "$1" -type f -exec stat -c '%Y %s' {} + && echo whole)
-  printf '%s\n' "$found" | sort -n | tail -n 1
-  printf '%s\n' "$found" | grep -c '^[0-9]'
-  case "$found" in *whole) ;; *) echo closed ;; esac
-}
-each_backup
-
-section still
-listening
+fi
 
 section end
 }

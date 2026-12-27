@@ -110,13 +110,13 @@ func writeServer(page *strings.Builder, paint Paint, one *server.Server) {
 		writeRow(page, paint.in(red, pad("in part")), one.Failure)
 	}
 
-	for _, finding := range one.Findings {
+	for _, finding := range Findings(one) {
 		colour := yellow
-		if finding.Level == server.Fault {
+		if finding.Label == string(server.Fault) {
 			colour = red
 		}
 
-		writeRow(page, paint.in(colour, pad(string(finding.Level))), finding.Text)
+		writeRow(page, paint.in(colour, pad(finding.Label)), finding.Text)
 	}
 
 	writeChanges(page, one)

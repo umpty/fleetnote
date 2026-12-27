@@ -27,12 +27,11 @@ const ssh = `#!/bin/sh
 while [ "$1" != -- ]; do shift; done
 read -r mark
 mark=${mark#mark=}
-part() { printf '\n%s%s\n' "$mark" "$1"; }
+part() { printf '\n%s. 0 0\n\n%s%s\n' "$mark" "$mark" "$1"; }
 healthy() {
-  part '= login'
-  printf '1000\nops\n'
+  printf '%s= login\n1000\nops\n' "$mark"
   part '= system'
-  printf 'Linux\n6.12.1\n#1\nx86_64\n'
+  printf 'Linux\n6.12.1\n#1\nx86_64\nlab\n'
   part '> release'
   printf 'ID=debian\nVERSION_ID="13"\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n'
   part '= clock'
@@ -61,7 +60,7 @@ case "$2" in
   slow) healthy; sleep 1000 ;;
   silent) sleep 1000 ;;
   strange) printf 'This account is \033[31mnot available.\n' ;;
-  bsd) part '= login'; printf '0\nroot\n'; part '= system'; echo FreeBSD; part '= end' ;;
+  bsd) printf '%s= login\n0\nroot\n' "$mark"; part '= system'; echo FreeBSD; part '= end' ;;
   key) echo 'Host key verification failed.' >&2; exit 255 ;;
   changed) printf 'REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.\n' >&2; exit 255 ;;
   refused) echo 'ops@x: Permission denied (publickey).' >&2; exit 255 ;;
@@ -178,8 +177,8 @@ func TestReportsServers(t *testing.T) {
 		{"cut", 3, "  in part       the answer broke off", "fleetnote: cut: "},
 		{"strange", 3, "It said: This account is <U+001B>[31mnot available.\n", "<U+001B>"},
 		{"bsd", 3, "only Linux is read: this is FreeBSD", "FreeBSD"},
-		{"key", 3, "ssh does not know its host key\n                connect once and compare the key: ssh key\n", "host key"},
-		{"changed", 3, "its host key is not the one that ssh knows", "host key"},
+		{"key", 3, "ssh does not know the host key\n                connect once and compare the key: ssh key\n", "host key"},
+		{"changed", 3, "the host key is not the one that ssh knows", "host key"},
 		{"refused", 3, "the login was refused: ops@x: Permission denied (publickey).", "Permission denied"},
 		{"nowhere", 3, "no connection: ssh: Could not resolve hostname nowhere", "Could not resolve"},
 	} {
@@ -251,7 +250,7 @@ func TestTellsWhatChanged(t *testing.T) {
 	tool.run(t, "", "moody").expect(t, 0, "  changed       nothing since 20", "")
 	tool.run(t, "", "moody", "--timeout=1s", "--json").expect(t, 0, `"compared_with": "20`, "")
 
-	answers, err := filepath.Glob(filepath.Join(tool.folder, "fleetnote", "answers", "*"))
+	answers, err := filepath.Glob(filepath.Join(tool.folder, "fleetnote", "answers", "*.json"))
 	if err != nil || len(answers) != 1 {
 		t.Fatalf("answers = %q, %v, want one", answers, err)
 	}
@@ -311,9 +310,11 @@ func TestFailsWhenTheAnswersCannotBeKept(t *testing.T) {
 	}
 
 	got := tool.run(t, "good\n", "--hosts", "-", "--ssh-config", config)
-	if got.code != 1 || !strings.Contains(got.stdout, "1 server\n") || !strings.Contains(got.stderr, "directory for answers") {
-		t.Errorf("got %+v, want the report and an error", got)
+	if got.code != 1 || got.stdout != "" || !strings.Contains(got.stderr, "not a directory") {
+		t.Errorf("got %+v, want an error before anything is read", got)
 	}
+
+	tool.run(t, "good\n", "--hosts", "-", "--ssh-config", config, "--no-save").expect(t, 0, "1 server\n", "good is not compared with the last time")
 }
 
 func TestColoursOnlyWhenAsked(t *testing.T) {

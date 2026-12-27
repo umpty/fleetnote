@@ -13,21 +13,25 @@ func (v *verdict) updates(updates *server.Updates) {
 		return
 	}
 
-	urgent := 0
-
-	for _, one := range updates.Waiting {
-		if one.Security {
-			urgent++
-		}
+	if urgent := updates.Urgent(); urgent > 0 {
+		v.addf(server.Notice, server.TopicUpdates, "%s for security %s", words.Count(urgent, "update"), wait(urgent))
 	}
 
-	if urgent > 0 {
-		v.addf(server.Notice, server.TopicUpdates, "%s for security %s", words.Count(urgent, "update"), wait(urgent))
+	if gaps := len(updates.Missing); gaps > 0 {
+		v.addf(server.Notice, server.TopicUpdates, "%s missing, so more updates can be waiting", words.Count(gaps, "list")+" of packages "+are(gaps))
 	}
 
 	if at := updates.ListedAt; at != nil && v.now.Sub(*at) > listOld {
 		v.addf(server.Notice, server.TopicUpdates, "its list of packages is %s old, so newer updates are not known", words.Length(v.now.Sub(*at)))
 	}
+}
+
+func are(amount int) string {
+	if amount == 1 {
+		return "is"
+	}
+
+	return "are"
 }
 
 func wait(amount int) string {
@@ -77,8 +81,18 @@ func (v *verdict) certificates(certificates []*server.Certificate) {
 			continue
 		}
 
-		v.addf(level, server.TopicCertificates, "%s %s (%s)", one.Name(), text, strings.Join(one.Seen, ", "))
+		v.addf(level, server.TopicCertificates, "%s %s (%s)", one.Name(), text, seen(one.Seen))
 	}
+}
+
+func seen(places []string) string {
+	const shown = 3
+
+	if left := len(places) - shown; left > 0 {
+		return strings.Join(places[:shown], ", ") + " and " + words.Count(left, "other place")
+	}
+
+	return strings.Join(places, ", ")
 }
 
 // ended tells how bad it is. Only a port that shows the certificate proves that somebody meets it.
@@ -135,21 +149,25 @@ func (v *verdict) jobs(units []server.Unit, jobs []server.Job) {
 }
 
 func (v *verdict) containers(containers []server.Container) {
-	for _, one := range containers {
+	for i := range containers {
+		one := &containers[i]
+		name := one.FullName()
+
 		switch {
 		case one.State == "restarting" || one.State == "dead":
-			v.addf(server.Fault, server.TopicContainers, "%s is %s", one.Name, one.State)
+			v.addf(server.Fault, server.TopicContainers, "%s is %s", name, one.State)
 		case one.State == "running" && one.Health == "unhealthy":
-			v.addf(server.Fault, server.TopicContainers, "%s is unhealthy", one.Name)
+			v.addf(server.Fault, server.TopicContainers, "%s is unhealthy", name)
 		case one.State == "running" && one.Built != nil && v.now.Sub(*one.Built) > imageOld:
-			v.addf(server.Notice, server.TopicContainers, "%s runs an image of %s old (%s)", one.Name, words.Length(v.now.Sub(*one.Built)), one.Image)
+			v.addf(server.Notice, server.TopicContainers, "%s runs an image of %s old (%s)", name, words.Length(v.now.Sub(*one.Built)), one.Image)
 		default:
 		}
 	}
 }
 
 func (v *verdict) users(users []server.User) {
-	for _, one := range users {
+	for i := range users {
+		one := &users[i]
 		if one.Password == server.PasswordNone {
 			v.addf(server.Notice, server.TopicUsers, "%s has an empty password", one.Name)
 		}

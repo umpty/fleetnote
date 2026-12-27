@@ -58,13 +58,17 @@ func NewClient(config string, timeout time.Duration) (Client, error) {
 
 // Run sends the script to the shell of the host and returns its output.
 func (c Client) Run(ctx context.Context, host, script string) (Answer, error) {
+	return c.start(ctx, script, append(c.arguments(), "--", host, "sh -s"))
+}
+
+func (c Client) start(ctx context.Context, script string, arguments []string) (Answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
 	output := &bounded{limit: answerLimit, full: cancel}
 	message := &tail{limit: messageLimit}
 
-	command := exec.CommandContext(ctx, c.Program, c.arguments(host)...) //nolint:gosec // it is ssh from the PATH
+	command := exec.CommandContext(ctx, c.Program, arguments...) //nolint:gosec // it is ssh from the PATH
 	command.Stdin = strings.NewReader(script)
 	command.Stdout = output
 	command.Stderr = message
@@ -78,6 +82,34 @@ func (c Client) Run(ctx context.Context, host, script string) (Answer, error) {
 	answer := Answer{Output: output.buffer.Bytes(), Message: string(message.kept)}
 
 	return answer, c.explain(ctx, err, output.over)
+}
+
+// OnTheWay returns the jump hosts of a server when it is one of them whose key ssh does not know, and nothing when it is
+// the server itself. Both make ssh say the same words. Only when it has to be strict it names the key of the server.
+func (c Client) OnTheWay(ctx context.Context, host string) string {
+	quick := c
+	quick.Timeout /= connectShare
+
+	settings, err := quick.start(ctx, "", append(c.arguments(), "-G", "--", host))
+	if err != nil {
+		return ""
+	}
+
+	for line := range strings.Lines(string(settings.Output)) {
+		way, isWay := strings.CutPrefix(strings.TrimSpace(line), "proxyjump ")
+		if !isWay || way == "none" {
+			continue
+		}
+
+		strict := append([]string{"-o", "StrictHostKeyChecking=yes"}, c.arguments()...)
+
+		answer, err := quick.start(ctx, "", append(strict, "--", host, "true"))
+		if errors.Is(err, ErrConnect) && ReasonOf(answer.Message) == ReasonUnknownKey && KeyOf(answer.Message) == "" {
+			return way
+		}
+	}
+
+	return ""
 }
 
 func (Client) explain(ctx context.Context, err error, tooLong bool) error {
@@ -99,7 +131,7 @@ func (Client) explain(ctx context.Context, err error, tooLong bool) error {
 	}
 }
 
-func (c Client) arguments(host string) []string {
+func (c Client) arguments() []string {
 	arguments := []string{
 		"-T", "-a", "-x",
 		"-o", "BatchMode=yes",
@@ -114,7 +146,7 @@ func (c Client) arguments(host string) []string {
 		arguments = append(arguments, "-F", c.Config)
 	}
 
-	return append(arguments, "--", host, "sh -s")
+	return arguments
 }
 
 // bounded keeps output up to a limit and calls full when there is more.

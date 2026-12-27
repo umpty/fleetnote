@@ -3,6 +3,7 @@ package page_test
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"html"
 	"os"
 	"regexp"
@@ -185,7 +186,7 @@ func TestShowsWhatIsNotKnownAndWhatIsNot(t *testing.T) {
 	one.Containers = []server.Container{}
 	one.Backups = []server.Backup{}
 
-	if got, want := short(one), "rolling|none|no|none|0|unknown|unknown|none|unknown|unknown|none seen"; got != want {
+	if got, want := short(one), "rolling|none|no|none seen|0|unknown|unknown|none|unknown|unknown|none seen"; got != want {
 		t.Errorf("cells = %s, want %s", got, want)
 	}
 
@@ -200,6 +201,35 @@ func TestShowsWhatIsNotKnownAndWhatIsNot(t *testing.T) {
 	one.Backups = append(one.Backups, server.Backup{Failed: true})
 	if got := short(one); !strings.HasSuffix(got, "|failed") {
 		t.Errorf("cells = %s, want a failed backup", got)
+	}
+}
+
+func TestShowsWhatIsKnownInPart(t *testing.T) {
+	t.Parallel()
+
+	one := full(t, "web1")
+	one.FailedUnits = nil
+	one.Updates.Missing = []string{"a"}
+	one.Containers = []server.Container{}
+	one.Unread = []server.Unread{{Topic: server.TopicJobs}, {Topic: server.TopicContainers}}
+	one.Findings = nil
+	one.Users[0].Keys = []server.Key{{Kind: "ssh-ed25519", Limited: true}}
+
+	text := html.UnescapeString(render(t, one))
+	for _, want := range []string{
+		fmt.Sprintf(`<td data-topic="updates">%d+</td>`, len(one.Updates.Waiting)), fmt.Sprintf(`<td data-topic="jobs">%d+</td>`, len(one.Jobs)),
+		`<td data-topic="containers">none seen</td>`, "ssh-ed25519, with limits",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in the page", want)
+		}
+	}
+
+	one.Jobs, one.Updates.Waiting = []server.Job{}, nil
+
+	text = render(t, one)
+	if !strings.Contains(text, `<td data-topic="jobs">none seen</td>`) || strings.Contains(text, `<td data-topic="updates">none</td>`) {
+		t.Error("the page says none for what was not read")
 	}
 }
 

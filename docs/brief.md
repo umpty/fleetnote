@@ -76,7 +76,7 @@ In [architecture.md](architecture.md#threats).
 ## Done
 
 - `fleetnote web1` gives a complete report on Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Fedora, Alpine and Arch, with and without root, and every fact is equal to what the system itself says. The lab shows it.
-- A run changes no file on any of these servers.
+- A run changes no file on any of these servers, starts no service and leaves no process.
 - A server that never answers, answers without end or answers with escape codes, HTML and false marks neither stops the others nor changes the terminal or runs in the page.
 - An unknown or changed host key ends in a refusal, also that of a jump host.
 - A report about 20 servers takes no longer than the slowest one of each 16.

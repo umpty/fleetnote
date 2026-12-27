@@ -3,7 +3,7 @@ package probe_test
 import (
 	"encoding/json"
 	"errors"
-	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +12,10 @@ import (
 	"github.com/umpty/fleetnote/internal/server"
 )
 
-const mark = "fleetnote-TEST"
+const (
+	mark  = "fleetnote-TEST"
+	empty = "nothing"
+)
 
 func moment(t *testing.T, text string) time.Time {
 	t.Helper()
@@ -25,9 +28,48 @@ func moment(t *testing.T, text string) time.Time {
 	return at
 }
 
-// answer writes the sections of a script as a server would, with @ at the start of a line for the mark.
+// answer writes the sections of a script as a server would, with @ at the start of a line for the mark. Every part
+// ends well unless its end is written out, and one with @! breaks off.
 func answer(text string) []byte {
-	return regexp.MustCompile(`(?m)^@([=>!])`).ReplaceAll([]byte("motd\n"+text), []byte(mark+"$1"))
+	var said strings.Builder
+
+	said.WriteString("motd\n")
+
+	open := false
+
+	for line := range strings.Lines(text) {
+		kind := ""
+		if len(line) > 1 && line[0] == '@' {
+			kind = line[1:2]
+		}
+
+		switch kind {
+		case "=", ">":
+			if open {
+				said.WriteString("\n" + mark + ". 0 0\n")
+			}
+
+			open = true
+		case "!":
+			open = false
+
+			continue
+		case ".":
+			open = false
+		default:
+			said.WriteString(line)
+
+			continue
+		}
+
+		said.WriteString("\n" + mark + line[1:])
+	}
+
+	return []byte(said.String())
+}
+
+func ask() *probe.Questions {
+	return probe.New(probe.Options{Digest: func(text string) string { return "#" + strconv.Itoa(len(text)) }}).WithMark(mark)
 }
 
 func read(t *testing.T, text string) *server.Server {
@@ -35,12 +77,25 @@ func read(t *testing.T, text string) *server.Server {
 
 	asked := moment(t, "2026-12-27T12:00:00Z")
 
-	found, err := probe.New(nil, nil).WithMark(mark).Read("web1", answer(text), asked, asked.Add(10*time.Second))
+	found, err := ask().Read("web1", answer(text), asked, asked.Add(10*time.Second))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 
 	return found
+}
+
+func expectUnread(t *testing.T, one *server.Server, want ...string) {
+	t.Helper()
+
+	got := make([]string, 0, len(one.Unread))
+	for _, unread := range one.Unread {
+		got = append(got, unread.What+": "+unread.Why)
+	}
+
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("unread:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }
 
 // equal compares two values by their JSON.
@@ -57,12 +112,14 @@ func equal(t *testing.T, what string, got any, want string) {
 	}
 }
 
-const head = "\n@= login\n1000\nops\n\n@= system\nLinux\n6.12.1\n#1 SMP\nx86_64\n"
+const head = "\n@= login\n1000\nops\n\n@= system\nLinux\n6.12.1\n#1 SMP\nx86_64\nlab\n"
+
+const rootHead = "\n@= login\n0\nroot\n\n@= system\nLinux\n6.12.1\n#1 SMP\nx86_64\nlab\n"
 
 func TestEveryScriptHasItsOwnMark(t *testing.T) {
 	t.Parallel()
 
-	first, second := probe.New(nil, nil).Script(), probe.New(nil, nil).Script()
+	first, second := probe.New(probe.Options{}).Script(), probe.New(probe.Options{}).Script()
 	if first == second || !strings.HasPrefix(first, "mark=fleetnote-") {
 		t.Errorf("two scripts start with %q and %q", first[:40], second[:40])
 	}
@@ -71,8 +128,10 @@ func TestEveryScriptHasItsOwnMark(t *testing.T) {
 func TestQuotesWhatComesFromTheList(t *testing.T) {
 	t.Parallel()
 
-	script := probe.New([]string{"a.example", "b.example"}, []string{"/srv/it's; id", "/srv/$(id)"}).WithMark(mark).Script()
-	want := "mark=" + mark + "\nsites='a.example b.example'\neach_backup() {\n  :\n" +
+	script := probe.New(probe.Options{
+		Sites: []string{"a.example", "b.example"}, Backups: []string{"/srv/it's; id", "/srv/$(id)"}, Limit: 50 * time.Second,
+	}).WithMark(mark).Script()
+	want := "mark=" + mark + "\nsites='a.example b.example'\nlimit=50\neach_backup() {\n  :\n" +
 		"  backup '/srv/it'\\''s; id'\n  backup '/srv/$(id)'\n}\n"
 
 	if !strings.HasPrefix(script, want) {
@@ -173,8 +232,7 @@ Broken: x
 @> local xfs ro
 /dev/sdb1
 /data
-
-@! disk 124
+@. 124
 
 @> local xfs ro
 /dev/sdb2
@@ -186,6 +244,11 @@ overlay
 /var/lib/docker/overlay2/x/merged
 4096 100 40 30 1000 900
 
+@> local overlay rw
+overlay
+/var/lib/containers/storage/overlay/x/merged
+@. 1
+
 @> network nfs4 rw
 nas:/a
 /mnt/nas
@@ -194,6 +257,11 @@ nas:/a
 /dev/sdc
 /bad
 1 2 x 4 5 6
+
+@> local ext4 rw
+/dev/sda9
+/closed
+@. 1
 
 @> local
 @= end
@@ -209,7 +277,8 @@ nas:/a
 		`"size":10,"used":10,"available":0,"files":0,"files_free":0},`+
 		`{"mount":"/srv/a b\u003cU+0009\u003e","device":"/dev/sda1","kind":"ext4","read_only":false,`+
 		`"size":409600,"used":245760,"available":122880,"files":10,"files_free":10}]`)
-	equal(t, "unread", got.Unread, `[{"what":"disk /data","why":"it gave no answer"},{"what":"disk /mnt/nas","why":"it is on the network"}]`)
+	expectUnread(t, got, "disk /mnt/nas: it is on the network", "disk /boot: its numbers make no sense", "disk /closed: it needs root",
+		"disk /data: it took too long", "disk /bad: its numbers make no sense")
 }
 
 func TestLeavesOutASectionThatBrokeOff(t *testing.T) {
@@ -237,7 +306,7 @@ func TestRefusesOtherAnswers(t *testing.T) {
 		name, text string
 		want       error
 	}{
-		{"nothing", "", probe.ErrNoAnswer},
+		{empty, "", probe.ErrNoAnswer},
 		{"another program", "This account is currently not available.\n", probe.ErrNoAnswer},
 		{"only a login", "\n@= login\n0\nroot\n", probe.ErrNoAnswer},
 		{"another mark", "\nfleetnote-OTHER= login\n0\n\nfleetnote-OTHER= system\nLinux\n\nfleetnote-OTHER= end\n", probe.ErrNoAnswer},
@@ -247,18 +316,9 @@ func TestRefusesOtherAnswers(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := probe.New(nil, nil).WithMark(mark).Read("web1", answer(test.text), time.Now(), time.Now()); !errors.Is(err, test.want) {
+			if _, err := ask().Read("web1", answer(test.text), time.Now(), time.Now()); !errors.Is(err, test.want) {
 				t.Errorf("Read = %v, want %v", err, test.want)
 			}
 		})
 	}
-}
-
-func FuzzReadsAnything(f *testing.F) {
-	f.Add(head + "\n@= clock\n1\n2\n\n@= disks\n\n@> local ext4 rw\na\nb\n1 2 1 1 1 1\n\n@= end\n")
-
-	f.Fuzz(func(_ *testing.T, text string) {
-		//nolint:errcheck // any error will do, as long as it comes back
-		_, _ = probe.New(nil, nil).WithMark(mark).Read("web1", answer(text), time.Now(), time.Now())
-	})
 }

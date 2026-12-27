@@ -10,35 +10,27 @@ import (
 	"github.com/umpty/fleetnote/internal/store"
 )
 
-// Compare adds to each server what changed since its last answer. The error names the answers that could not be used.
-func Compare(servers []*server.Server, kept store.Store) error {
-	var failures []error
+// compare adds what changed since the last answer of the server. The error says why nothing could be compared.
+func compare(one *server.Server, kept store.Store) error {
+	last, err := kept.Load(one.Name)
+	if err != nil {
+		return fmt.Errorf("%s is not compared with the last time: %w", one.Name, err)
+	}
 
-	for _, one := range servers {
-		last, err := kept.Load(one.Name)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s is not compared with the last time: %w", one.Name, err))
-		}
-
-		if last == nil {
-			continue
-		}
-
-		if one.Reached && !change.Comparable(last.Server, one) {
-			one.Unread = append(one.Unread, server.Unread{
-				What: "changes since " + last.Read.Format(time.DateOnly), Why: "it was read as " + last.Server.Login.User + " then",
-			})
-
-			continue
-		}
-
+	switch {
+	case last == nil:
+	case one.Reached && !change.Comparable(last.Server, one):
+		one.Unread = append(one.Unread, server.Unread{
+			What: "changes since " + last.Read.Format(time.DateOnly), Why: "it was read as " + last.Server.Login.User + " then",
+		})
+	default:
 		one.ComparedWith = &last.Read
 		if one.Reached {
 			one.Changes = change.Between(last.Server, one)
 		}
 	}
 
-	return errors.Join(failures...)
+	return nil
 }
 
 // Remember stores the complete answers. One that broke off would hide a change the next time.

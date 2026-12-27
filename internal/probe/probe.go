@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,26 +28,42 @@ type Questions struct {
 	mark    string
 	sites   []string
 	backups []string
+	limit   time.Duration
+	digest  func(text string) string
+}
+
+// Options say what to ask besides what is asked of every server.
+type Options struct {
+	// Sites are names to ask certificates for, and Backups are paths to look in.
+	Sites, Backups []string
+	// Limit is the time after which the script starts nothing new.
+	Limit time.Duration
+	// Digest makes a short text of a longer one that nobody can guess back.
+	Digest func(text string) string
 }
 
 // New makes questions with a mark that nobody on the server can know, so that no file there can pretend to be an answer.
-// Sites are names to ask certificates for, and backups are paths to look in.
-func New(sites, backups []string) Questions {
-	return Questions{mark: "fleetnote-" + rand.Text(), sites: sites, backups: backups}
+func New(options Options) *Questions {
+	return &Questions{
+		mark: "fleetnote-" + rand.Text(), sites: options.Sites, backups: options.Backups,
+		limit: options.Limit, digest: options.Digest,
+	}
 }
 
 // WithMark returns the same questions with a known mark.
-func (q Questions) WithMark(mark string) Questions {
-	q.mark = mark
+func (q *Questions) WithMark(mark string) *Questions {
+	known := *q
+	known.mark = mark
 
-	return q
+	return &known
 }
 
 // Script returns the text to run.
-func (q Questions) Script() string {
+func (q *Questions) Script() string {
 	var text strings.Builder
 
-	text.WriteString("mark=" + q.mark + "\nsites=" + quote(strings.Join(q.sites, " ")) + "\neach_backup() {\n  :\n")
+	text.WriteString("mark=" + q.mark + "\nsites=" + quote(strings.Join(q.sites, " ")) + "\nlimit=" +
+		strconv.Itoa(int(q.limit.Seconds())) + "\neach_backup() {\n  :\n")
 
 	for _, path := range q.backups {
 		text.WriteString("  backup " + quote(path) + "\n")
@@ -61,7 +78,7 @@ func quote(word string) string {
 
 // Read turns the output of the script into what is known about the server.
 // An answer that was cut off gives what was complete.
-func (q Questions) Read(name string, output []byte, asked, answered time.Time) (*server.Server, error) {
+func (q *Questions) Read(name string, output []byte, asked, answered time.Time) (*server.Server, error) {
 	found := &server.Server{Name: name}
 
 	said := split(string(output), q.mark)
@@ -70,7 +87,7 @@ func (q Questions) Read(name string, output []byte, asked, answered time.Time) (
 	}
 
 	system := said.get("system")
-	if kernel := firstLine(system.main()); kernel != "Linux" {
+	if kernel := firstLine(system.main().text()); kernel != "Linux" {
 		return found, fmt.Errorf("%w: this is %s", ErrNotLinux, safe.Line(kernel))
 	}
 
@@ -79,18 +96,27 @@ func (q Questions) Read(name string, output []byte, asked, answered time.Time) (
 	found.Login = login(said.get("login"))
 	found.System = operatingSystem(system)
 
-	topics := reader{server: found, answer: said}
-	topics.clock(asked, answered)
-	topics.memory()
-	topics.disks()
-	topics.updates()
-	topics.restart()
-	topics.certificates()
-	topics.jobs()
-	topics.containers()
-	topics.ports()
-	topics.users()
-	topics.backups()
+	from := reader{server: found, answer: said, digest: q.digest}
+	from.clock(asked, answered)
+
+	for _, part := range []struct {
+		topic server.Topic
+		read  func()
+	}{
+		{server.TopicMemory, from.memory},
+		{server.TopicDisk, from.disks},
+		{server.TopicUpdates, from.updates},
+		{server.TopicRestart, from.restart},
+		{server.TopicJobs, from.jobs},
+		{server.TopicContainers, from.containers},
+		{server.TopicPorts, from.ports},
+		{server.TopicUsers, from.users},
+		{server.TopicCertificates, from.certificates},
+		{server.TopicBackup, from.backups},
+	} {
+		from.topic = part.topic
+		part.read()
+	}
 
 	return found, nil
 }
@@ -99,14 +125,53 @@ func (q Questions) Read(name string, output []byte, asked, answered time.Time) (
 type reader struct {
 	server *server.Server
 	answer answer
+	digest func(text string) string
+	known  map[string]string
+	// topic is the one that is read now.
+	topic server.Topic
+}
+
+// ids returns the number of each account by its name.
+func (r *reader) ids() map[string]string {
+	if r.known == nil {
+		r.known = map[string]string{}
+		for _, one := range accounts(r.answer.get("users").find("passwd").text()) {
+			r.known[one.name] = one.id
+		}
+	}
+
+	return r.known
 }
 
 func (r *reader) unread(what, why string) {
-	r.server.Unread = append(r.server.Unread, server.Unread{What: what, Why: why})
+	r.server.Unread = append(r.server.Unread, server.Unread{Topic: r.topic, What: what, Why: why})
+}
+
+// whole reports whether an item was read to its end. When it was not, what it would have told is named as not read.
+func (r *reader) whole(item *item, what string) bool {
+	why := item.fault()
+	if why == "" {
+		return true
+	}
+
+	r.unread(what, why)
+
+	return false
+}
+
+// rows returns the lines of an item. More of them than anybody reads are left out, and that is said.
+func (r *reader) rows(item *item, what string) []string {
+	rows := lines(item.text())
+	if len(rows) > mostRows {
+		r.unread(what, fmt.Sprintf("it has %d lines, and only the first %d are read", len(rows), mostRows))
+		rows = rows[:mostRows]
+	}
+
+	return rows
 }
 
 func login(section *section) *server.Login {
-	rows := lines(section.main())
+	rows := lines(section.main().text())
 	if len(rows) == 0 {
 		return &server.Login{}
 	}
@@ -119,12 +184,12 @@ func login(section *section) *server.Login {
 func (r *reader) clock(asked, answered time.Time) {
 	section := r.answer.get("clock")
 
-	rows := lines(section.main())
+	rows := lines(section.main().text())
 	if len(rows) == 0 {
 		return
 	}
 
-	seconds, valid := number(rows[0])
+	seconds, valid := number64(rows[0])
 	if !valid {
 		return
 	}
@@ -141,13 +206,13 @@ func (r *reader) clock(asked, answered time.Time) {
 	clock := &server.Clock{Server: there, Here: here.UTC().Truncate(time.Second)}
 
 	if len(rows) > 1 {
-		if booted, valid := number(rows[1]); valid {
+		if booted, valid := number64(rows[1]); valid {
 			at := moment(booted)
 			clock.BootedAt = &at
 		}
 	}
 
-	clock.BootID = safe.Line(strings.TrimSpace(section.item("boot")))
+	clock.BootID = safe.Line(strings.TrimSpace(section.find("boot").text()))
 	r.server.Clock = clock
 }
 

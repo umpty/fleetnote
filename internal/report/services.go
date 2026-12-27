@@ -16,18 +16,8 @@ func updates(updates *server.Updates, now time.Time) string {
 		return unknown
 	}
 
-	urgent := 0
-
-	for _, one := range updates.Waiting {
-		if one.Security {
-			urgent++
-		}
-	}
-
-	text := "none waiting"
-	if len(updates.Waiting) > 0 {
-		text = fmt.Sprintf("%d waiting", len(updates.Waiting))
-	}
+	urgent := updates.Urgent()
+	text := waiting(updates)
 
 	switch {
 	case !updates.SecurityKnown && len(updates.Waiting) > 0:
@@ -42,6 +32,17 @@ func updates(updates *server.Updates, now time.Time) string {
 	}
 
 	return text
+}
+
+func waiting(updates *server.Updates) string {
+	switch count, gaps := len(updates.Waiting), len(updates.Missing); {
+	case gaps > 0:
+		return fmt.Sprintf("at least %d waiting, %s missing", count, words.Count(gaps, "list"))
+	case count > 0:
+		return fmt.Sprintf("%d waiting", count)
+	default:
+		return "none waiting"
+	}
 }
 
 func ago(at, now time.Time) string {
@@ -86,6 +87,9 @@ func jobs(one *server.Server) string {
 	}
 
 	text := words.Count(len(one.Jobs), "scheduled job")
+	if one.Missed(server.TopicJobs) {
+		text += " seen"
+	}
 
 	switch {
 	case one.FailedUnits == nil:
@@ -99,13 +103,23 @@ func jobs(one *server.Server) string {
 	return text
 }
 
-func containers(containers []server.Container, now time.Time) string {
-	if containers == nil {
-		return unknown
+// noneOf says that there is nothing only when all of it was read.
+func noneOf(one *server.Server, topic server.Topic) string {
+	if one.Missed(topic) {
+		return noneSeen
 	}
 
-	if len(containers) == 0 {
-		return "none"
+	return "none"
+}
+
+func containers(one *server.Server, now time.Time) string {
+	containers := one.Containers
+
+	switch {
+	case containers == nil:
+		return unknown
+	case len(containers) == 0:
+		return noneOf(one, server.TopicContainers)
 	}
 
 	running := 0
@@ -158,18 +172,23 @@ func ports(ports []server.Port) string {
 	return few(open) + "; only local " + few(local)
 }
 
-func users(users []server.User) string {
-	if users == nil {
+func users(from *server.Server) string {
+	if from.Users == nil {
 		return unknown
 	}
 
-	parts := make([]string, len(users))
-	for i := range users {
-		one := &users[i]
+	parts := make([]string, len(from.Users))
+	for i := range from.Users {
+		one := &from.Users[i]
 		parts[i] = one.Name + " (" + strings.Join(Access(one), ", ") + ")"
 	}
 
-	return few(parts)
+	text := few(parts)
+	if from.SSH != nil && len(from.SSH.Limits) > 0 {
+		text += "; over SSH with " + few(from.SSH.Limits)
+	}
+
+	return text
 }
 
 // Access tells how a user gets in.
@@ -189,12 +208,13 @@ func Access(one *server.User) []string {
 		parts = append(parts, words.Count(len(one.Keys), "key"))
 	}
 
-	switch one.Password {
-	case server.PasswordSet:
-		parts = append(parts, "password")
-	case server.PasswordNone:
-		parts = append(parts, "empty password")
-	default:
+	password := map[string]string{server.PasswordSet: "password", server.PasswordNone: "empty password"}[one.Password]
+	if password != "" && one.SSHPassword != nil {
+		password += map[bool]string{true: " also over SSH", false: " not over SSH"}[*one.SSHPassword]
+	}
+
+	if password != "" {
+		parts = append(parts, password)
 	}
 
 	if one.Expired {
@@ -229,6 +249,11 @@ func backups(backups []server.Backup, now time.Time) string {
 func few(parts []string) string {
 	const most = 12
 
+	return First(parts, most)
+}
+
+// First joins the first of many parts and counts the others.
+func First(parts []string, most int) string {
 	if len(parts) > most {
 		return strings.Join(parts[:most], ", ") + fmt.Sprintf(" and %d more", len(parts)-most)
 	}

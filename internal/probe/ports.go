@@ -14,52 +14,114 @@ import (
 )
 
 func (r *reader) ports() {
-	section := r.answer.get("ports")
-	still := r.answer.get("still")
-
-	if section == nil || still == nil {
+	section, still := r.answer.get("ports"), r.answer.get("still")
+	if section == nil || still == nil || !r.whole(section.main(), "ports") || !r.whole(still.main(), "ports") {
 		return
 	}
 
-	// Only what is there at the start and at the end counts, so that a question on its way to a name server does not.
-	remains := map[string]bool{}
-	for _, socket := range sockets(still.main()) {
-		remains[socket.kind+socket.address] = true
-	}
-
-	programs := pairs(section.item("programs"))
-	users := pairs(section.item("names"))
-	order := byteOrder(r.server.System.Architecture)
-
-	found := []server.Port{}
+	known := map[string]*server.Port{}
 	hidden := false
+	programs, users := r.programs(section), r.names()
 
-	for _, socket := range sockets(section.main()) {
-		at, valid := endpoint(socket.address, order)
-		if !valid || !remains[socket.kind+socket.address] {
+	for _, socket := range lasting(section, still) {
+		at, valid := endpoint(socket.address, byteOrder(r.server.System.Architecture))
+		if !valid {
 			continue
 		}
 
-		port := server.Port{
-			Protocol: strings.TrimSuffix(socket.kind, "6"),
-			Port:     int(at.Port()),
-			Open:     !at.Addr().IsLoopback(),
-			Program:  safe.Line(programs[socket.inode]),
-			User:     safe.Line(users[socket.user]),
+		port := &server.Port{
+			Protocol:  strings.TrimSuffix(socket.kind, "6"),
+			Port:      int(at.Port()),
+			Addresses: []string{at.Addr().String()},
+			Open:      !at.Addr().IsLoopback(),
+			Program:   safe.Line(programs[socket.inode]),
+			User:      safe.Line(users[socket.user]),
 		}
 		hidden = hidden || port.Program == ""
-		port.Addresses = []string{at.Addr().String()}
-		found = addPort(found, &port)
+
+		join(known, port)
 	}
 
 	if hidden {
 		r.unread("programs behind some ports", r.closedOrMissing("the system does not tell"))
 	}
 
+	found := make([]server.Port, 0, len(known))
+	for _, port := range known {
+		slices.Sort(port.Addresses)
+		found = append(found, *port)
+	}
+
 	slices.SortFunc(found, func(a, b server.Port) int {
 		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol))
 	})
 	r.server.Ports = found
+}
+
+// lasting returns the ports that are there at the start and at the end, so that a question on its way to a name server
+// does not count.
+func lasting(first, last *section) []socket {
+	remains := map[string]bool{}
+	for _, socket := range sockets(last.main().text()) {
+		remains[socket.kind+socket.address] = true
+	}
+
+	return slices.DeleteFunc(sockets(first.main().text()), func(one socket) bool { return !remains[one.kind+one.address] })
+}
+
+// programs returns the names of the programs by the number of their socket.
+func (*reader) programs(section *section) map[string]string {
+	found := map[string]string{}
+
+	for _, line := range lines(section.find("programs").text()) {
+		inode, rest, _ := strings.Cut(line, " ")
+		_, name, _ := strings.Cut(rest, " ")
+		found[inode] = name
+	}
+
+	return found
+}
+
+// names returns the first account with each number.
+func (r *reader) names() map[string]string {
+	found := map[string]string{}
+
+	for name, id := range r.ids() {
+		if known, exists := found[id]; !exists || name < known {
+			found[id] = name
+		}
+	}
+
+	return found
+}
+
+// closedOrMissing returns the reason why something is not there, which for root is not a lack of rights.
+func (r *reader) closedOrMissing(reason string) string {
+	if r.server.Login.Root {
+		return reason
+	}
+
+	return needsRoot
+}
+
+// join adds a port, or its address when the port is known already.
+func join(all map[string]*server.Port, other *server.Port) {
+	key := other.Protocol + strconv.Itoa(other.Port)
+
+	known := all[key]
+	if known == nil {
+		all[key] = other
+
+		return
+	}
+
+	known.Open = known.Open || other.Open
+	known.Program = cmp.Or(known.Program, other.Program)
+	known.User = cmp.Or(known.User, other.User)
+
+	if !slices.Contains(known.Addresses, other.Addresses[0]) {
+		known.Addresses = append(known.Addresses, other.Addresses...)
+	}
 }
 
 type socket struct {
@@ -79,35 +141,6 @@ func sockets(text string) []socket {
 	}
 
 	return found
-}
-
-func pairs(text string) map[string]string {
-	found := map[string]string{}
-
-	for _, line := range lines(text) {
-		key, value, _ := strings.Cut(line, " ")
-		found[key] = value
-	}
-
-	return found
-}
-
-func addPort(all []server.Port, one *server.Port) []server.Port {
-	at := slices.IndexFunc(all, func(other server.Port) bool { return other.Port == one.Port && other.Protocol == one.Protocol })
-	if at < 0 {
-		return append(all, *one)
-	}
-
-	known := &all[at]
-	known.Open = known.Open || one.Open
-	known.Program = cmp.Or(known.Program, one.Program)
-	known.User = cmp.Or(known.User, one.User)
-
-	if !slices.Contains(known.Addresses, one.Addresses[0]) {
-		known.Addresses = append(known.Addresses, one.Addresses...)
-	}
-
-	return all
 }
 
 // byteOrder returns the order in which this machine writes a number.
