@@ -82,7 +82,7 @@ func start(t *testing.T, arguments ...string) machine {
 	shell(t, "docker", "build", "--quiet", "--build-arg", "BASE="+image, "--tag", name, ".")
 
 	arguments = append([]string{
-		"run", "--detach", "--hostname", "lab", "--publish", "127.0.0.1::22", "--cpus", "1", "--memory", "512m",
+		"run", "--detach", "--hostname", "lab", "--publish", "127.0.0.1::22", "--cpus", "3", "--memory", "2g",
 		"--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--env", "container=docker",
 		"--volume", "/closed/disk",
 	}, arguments...)
@@ -158,6 +158,8 @@ func (m machine) wait(t *testing.T) {
 // greet logs in as every user, because the first login of a user leaves more than the next one.
 func (m machine) greet(t *testing.T) {
 	t.Helper()
+	// The kernel loads a module for this. fleetnote uses ss only where that is there.
+	m.truth(t, "ss -Hltn")
 
 	for _, name := range []string{"root", "ops"} {
 		shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), name, "true")
@@ -446,7 +448,8 @@ func users(t *testing.T, m machine, one *server.Server) {
 
 	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
-	same(t, "keys where .ssh is a file", []bool{found["filed"].Keys != nil, len(found["filed"].Keys) > 0, slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return unread.What == "keys of filed" })}, []bool{true, false, false})
+	filed := func(why string) bool { return strings.HasPrefix(why, "keys of filed: ") }
+	same(t, "keys where .ssh is a file", []int{len(found["filed"].Keys), len(slices.DeleteFunc(whys(one), func(why string) bool { return !filed(why) }))}, []int{0, 0})
 	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
 
 	if keys := found["boss"].Keys; len(keys) > 0 || keys == nil && !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.HasPrefix(unread.What, "keys ") }) {
@@ -460,7 +463,9 @@ func users(t *testing.T, m machine, one *server.Server) {
 		list := m.truth(t, "sudo -n -l -U "+name+" || true")
 
 		want := ""
-		if strings.Contains(list, "targetpw") {
+		if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) NOPASSWD: ALL$`).MatchString(list) {
+			want = "sudo"
+		} else if strings.Contains(list, "targetpw") {
 			want = "sudo with the password of root"
 		} else if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) (NOPASSWD: )?ALL$`).MatchString(list) {
 			want = "sudo"
@@ -470,7 +475,9 @@ func users(t *testing.T, m machine, one *server.Server) {
 
 		same(t, "rights of "+name, found[name].Admin, want)
 
-		allowed := m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
+		// Without PAM this mark in front of a password keeps out everybody.
+		barred := m.truth(t, `"$(command -v sshd)" -T | grep -c -i "^usepam yes" || true`) == "0" && strings.HasPrefix(m.truth(t, "getent shadow "+name+" | cut -d: -f2"), "!")
+		allowed := !barred && m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
 		same(t, "password of "+name+" over SSH", found[name].SSHPassword, allowed)
 	}
 

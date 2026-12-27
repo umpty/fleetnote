@@ -78,6 +78,29 @@ func TestKnowsHowSSHLetsAUserIn(t *testing.T) {
 	}
 }
 
+func TestKnowsWhatPAMTakes(t *testing.T) {
+	t.Parallel()
+
+	const settings = usualSSH + "permitemptypasswords yes\n"
+
+	for _, test := range []struct{ state, settings, pam, want string }{
+		{isNone, settings + "usepam yes\n", "nullok", bothWays},
+		{isNone, settings + "usepam yes\n", "", onlyByKey},
+		{isNone, settings + "usepam no\n", "", bothWays},
+		{isSet, settings + "usepam yes\n", "", bothWays},
+	} {
+		got := read(t, rootHead+clock+people+"\n@> passwords\nroot:set:\ncarl:"+test.state+"\n"+settingsOfSSH+
+			"\n@> sshd carl\n"+test.settings+"\n@> pam\n"+test.pam+"\n\n@. 0 0\n"+closedToPasswords("root", "dora", "eve", "fred")+tail)
+
+		if ways := told(got.Users[1].SSHPassword) + " " + told(got.Users[1].SSHKey); ways != test.want {
+			t.Errorf("%+v: %s", test, ways)
+		}
+	}
+
+	got := read(t, rootHead+clock+people+"\n@> passwords\nroot:set:\n"+strings.Replace(settingsOfSSH, "permitrootlogin", "usepam yes\npermitrootlogin", 1)+everybody()+"\n@> pam\nnullok\nmodule pam_access\n\n@. 0 0\n"+tail)
+	expectUnread(t, got, "what pam_access asks of a login over SSH: only the settings of the SSH server are judged")
+}
+
 func TestKnowsHowRootGetsIn(t *testing.T) {
 	t.Parallel()
 

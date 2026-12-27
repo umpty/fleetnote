@@ -699,9 +699,10 @@ if [ "$root" -eq 0 ]; then
   converter=cvtsudoers
   has "$converter" || converter=cvtsudoers.ws
   if [ -n "$rules" ] && has "$converter"; then
+    # It resolves names for others itself with -e, but some versions leave out those that they do not know.
     # A setting for a user and one for whom the user becomes look the same in the answer, so they are asked apart.
-    ask sudoers 10 4194304 "$converter" -e -f json -d global,host,user,command "$rules"
-    ask "sudoers become" 10 1048576 "$converter" -e -f json -d runas -s aliases,privileges "$rules"
+    ask sudoers 10 4194304 "$converter" -f json -d global,host,user,command "$rules"
+    ask "sudoers become" 10 1048576 "$converter" -f json -d runas -s aliases,privileges "$rules"
     ask addresses 5 1048576 ip -o addr show up
   elif [ -n "$rules" ] || has sudo; then
     item sudoers
@@ -739,6 +740,32 @@ if [ "$root" -eq 0 ]; then
       done
     done
   fi
+  # PAM can take an empty password or refuse it, and can ask for more than a password.
+  item pam
+  pending=sshd
+  seen=' '
+  while [ -n "$pending" ]; do
+    one=${pending%% *}
+    pending=${pending#"$one"}
+    pending=${pending# }
+    case "$seen" in *" $one "*) continue ;; esac
+    seen="$seen$one "
+    for path in "/etc/pam.d/$one" "/usr/etc/pam.d/$one" "/usr/lib/pam.d/$one"; do
+      if [ -e "$path" ]; then break; fi
+    done
+    text=$(open_file "$path" 65536 text | awk '
+      { sub(/#.*/, ""); sub(/^-/, "") }
+      $1 == "@include" && $2 ~ /^[A-Za-z0-9._-]+$/ { print "include " $2 }
+      ($2 == "include" || $2 == "substack") && $3 ~ /^[A-Za-z0-9._-]+$/ { print "include " $3 }
+      $1 == "auth" && /pam_unix\.so/ && /[ \t]nullok([ \t]|$)/ { print "nullok" }
+      $1 ~ /^(auth|account)$/ && match($0, /pam_(access|listfile|time|google_authenticator|duo|oath|radius_auth|yubico|u2f|tacplus)\.so/) {
+        print "module " substr($0, RSTART, RLENGTH - 3)
+      }
+    ')
+    printf '%s\n' "$text" | sed '/^include /d'
+    for one in $(printf '%s\n' "$text" | sed -n 's/^include //p'); do pending="$pending${pending:+ }$one"; done
+  done | sort -u
+  ended 0
   # Another server for logins, or other settings on the command line, are not in these files.
   item "other logins"
   for process in /proc/[0-9]*; do
@@ -1154,7 +1181,8 @@ if [ -n "$addresses" ]; then
   )
   if [ "$root" -ne 0 ]; then
     if ! read -r _ < /proc/1/comm; then starters='hidden'; fi
-    if has ss; then
+    # The question of ss makes the kernel load a module, so it is asked only where that is there already.
+    if has ss && grep -q ' tcp_diag_' /proc/kallsyms; then
       starters=$starters$newline$(within 5 ss -Hltne | sed -n 's/.* ino:\([0-9]*\) .* cgroup:\([^ ]*\).*/group \1 \2/p')
     fi
     # What the first process holds, the bus tells.

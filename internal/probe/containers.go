@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -339,6 +340,8 @@ func (r *reader) podmanImages(place, owner string) map[string]*time.Time {
 	return built
 }
 
+var plainState = regexp.MustCompile(`^[a-z]{1,20}$`)
+
 // health reads the log of the checks, which holds what they decided last.
 func (r *reader) health(container string) string {
 	for _, section := range []*section{r.answer.get("containers"), r.answer.get("users")} {
@@ -352,7 +355,11 @@ func (r *reader) health(container string) string {
 		}
 
 		if r.whole(item, "health of a container") && json.Unmarshal([]byte(item.body), &log) == nil {
-			return safe.Line(log.Status)
+			if !plainState.MatchString(log.Status) {
+				return ""
+			}
+
+			return log.Status
 		}
 	}
 

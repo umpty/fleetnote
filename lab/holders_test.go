@@ -12,6 +12,8 @@ import (
 // setUpHolders gives six ports to programs that start another one at a connection: the systemd of the one who asks,
 // that of somebody else, the one of the whole server in two ways, and inetd. One more has its service running.
 const setUpHolders = `
+# Some images of a system for containers have it turned off.
+systemctl unmask systemd-logind 2> /dev/null && systemctl daemon-reload && systemctl start systemd-logind
 for name in ops grouped; do
   loginctl enable-linger "$name"
   mkdir -p "$(eval echo "~$name")/.config/systemd/user"
@@ -58,6 +60,12 @@ func TestHolders(t *testing.T) {
 	}
 
 	m.truth(t, setUpHolders)
+	for _, port := range []string{"636", "853", "993", "995", "8443"} {
+		if m.truth(t, "ss -Hltn sport = :"+port) == "" {
+			t.Fatalf("nothing listens on port %s", port)
+		}
+	}
+
 	m.greet(t)
 
 	var root, ops *server.Server

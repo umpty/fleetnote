@@ -15,12 +15,12 @@ const (
 	asRoot     = "sudo with the password of root"
 )
 
-// ruled returns an answer with these rules, settings, and settings for the user that somebody becomes.
 const (
 	notHere  = "all rules for sudo of carl: whether a rule holds on this server is not known"
 	onlyCarl = "root=root carl=sudo dora= eve= fred=group docker"
 )
 
+// ruled returns an answer with these rules, settings, and settings for the user that somebody becomes.
 func ruled(rules, defaults, whoToBecome string) string {
 	return rootHead + clock + people + "\n@> passwords\nroot:set:\n\n@> sudoers\n{\"User_Specs\":[" + rules + `],"Defaults":[` + defaults + "]}\n" +
 		strings.Replace(become, "become\n", "become\n"+whoToBecome, 1) + settingsOfSSH + everybody() + tail
@@ -111,6 +111,40 @@ func TestKnowsForWhomARuleIs(t *testing.T) {
 	}
 }
 
+func TestResolvesNamesInTheRules(t *testing.T) {
+	t.Parallel()
+
+	const names = `],"User_Aliases":{"CREW":[{"username":"carl"},{"username":"dora","negated":true}],"ALLOWED":[{"useralias":"CREW"}],"ROUND":[{"useralias":"ROUND"}]},` +
+		`"Host_Aliases":{"HERE":[{"hostname":"la?"}]},"Runas_Aliases":{"BOSS":[{"username":"root"}]},"Command_Aliases":{"SHELLS":[{"command":"/bin/sh"}],"EVERY":[{"command":"ALL"}]},"More":[`
+
+	for _, test := range []struct{ users, hosts, become, commands, admin string }{
+		{`{"useralias":"CREW"}`, `{"hostalias":"HERE"}`, `{"runasalias":"BOSS"}`, `{"cmndalias":"EVERY"}`, viaSudo},
+		{`{"useralias":"ALLOWED"}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"cmndalias":"SHELLS"}`, partly},
+		{`{"username":"ALL"},{"useralias":"CREW","negated":true}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"command":"ALL"}`, ""},
+		{`{"useralias":"CREW"}`, `{"hostalias":"HERE","negated":true}`, `{"username":"root"}`, `{"command":"ALL"}`, ""},
+		{`{"useralias":"CREW"}`, `{"hostname":"lab"}`, `{"runasalias":"BOSS","negated":true}`, `{"command":"/bin/id"}`, partly},
+		{`{"useralias":"CARL"}`, `{"hostalias":"LAB"}`, `{"runasalias":"root"}`, `{"command":"ALL"}`, viaSudo},
+		{`{"useralias":"CREW"}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"cmndalias":"NONE"}`, ""},
+		{`{"useralias":"ROUND"}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"command":"ALL"}`, ""},
+	} {
+		rule := `{"User_List":[` + test.users + `],"Host_List":[` + test.hosts + `],"Cmnd_Specs":[{"runasusers":[` + test.become + `],"Commands":[` + test.commands + `]}]}`
+
+		got := read(t, ruled(rule, names, ""))
+		if got.Users[1].Admin != test.admin {
+			t.Errorf("%s makes carl %q, want %q", rule, got.Users[1].Admin, test.admin)
+		}
+
+		expectUnread(t, got)
+	}
+
+	rules := func(shell string) string {
+		return read(t, ruled(`{`+carlOnly+`,`+everywhere+`,"Cmnd_Specs":[{"Commands":[{"cmndalias":"SHELLS"}]}]}`, strings.Replace(names, "/bin/sh", shell, 1), "")).Users[1].Rules
+	}
+	if rules("/bin/sh") == rules("/bin/bash") {
+		t.Error("another command behind a name is no change")
+	}
+}
+
 func TestFollowsTheRulesInTheirOrder(t *testing.T) {
 	t.Parallel()
 
@@ -132,6 +166,7 @@ func TestFollowsTheRulesInTheirOrder(t *testing.T) {
 		{"one taken back for root", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"userid":0}],"Commands":[{"command":"ALL","negated":true}]}`), "", ""},
 		{"one taken back for another", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"web"}],"Commands":[{"command":"ALL","negated":true}]}`), "", partly},
 		{"left for a group", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"docker"}],"Commands":[{"command":"ALL"}]}` + "," + nothing), "", partly},
+		{"taken back for a group of the user", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"sudo"}],"Commands":[{"command":"ALL"}]}` + "," + nothing), "", ""},
 		{"never given", specs(`{"Commands":[{"command":"ALL","negated":true}]}`), "", ""},
 		{"all but one", specs(`{"Commands":[{"command":"ALL"},{"command":"/bin/su","negated":true}]}`), "", viaSudo},
 		{"as the user who asks", specs(`{"runasusers":[{"username":""}],"Commands":[{"command":"ALL"}]}`), "", partly},

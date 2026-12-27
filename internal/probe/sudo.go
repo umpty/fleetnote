@@ -13,12 +13,12 @@ import (
 
 const sudoTopic = "rules for sudo"
 
-// ruleList is what cvtsudoers makes of the rules for sudo. It has read every file that is included and resolved every
-// name that stands for others.
+// ruleList is what cvtsudoers makes of the rules for sudo. It has read every file that is included.
 type ruleList struct {
 	known    bool
 	specs    []spec
 	defaults []defaults
+	aliases  aliases
 	host     host
 	root     person
 	now      time.Time
@@ -41,6 +41,61 @@ type member struct {
 	Command  string  `json:"command"`
 	Negated  bool    `json:"negated"`
 	Netgroup string  `json:"netgroup"`
+	// These stand for a list of others.
+	UserAlias    string `json:"useralias"`
+	BecomeAlias  string `json:"runasalias"`
+	HostAlias    string `json:"hostalias"`
+	CommandAlias string `json:"cmndalias"`
+}
+
+type aliases struct {
+	Users    map[string][]member `json:"User_Aliases"`
+	Become   map[string][]member `json:"Runas_Aliases"`
+	Hosts    map[string][]member `json:"Host_Aliases"`
+	Commands map[string][]member `json:"Command_Aliases"`
+}
+
+// resolve puts the members of a list in the place of the name that stands for them. A name without a list counts as a
+// plain word, as it does for sudo.
+func (a *aliases) resolve(list []member, deeper int) []member {
+	found := make([]member, 0, len(list))
+
+	for _, one := range list {
+		word, inner, known := a.look(&one)
+		if !known || deeper == 0 || len(found) > mostRows {
+			word.Negated = one.Negated
+			found = append(found, word)
+
+			continue
+		}
+
+		for _, each := range a.resolve(inner, deeper-1) {
+			each.Negated = each.Negated != one.Negated
+			found = append(found, each)
+		}
+	}
+
+	return found
+}
+
+// deepest is how often a name can stand for another one.
+const deepest = 8
+
+func (a *aliases) look(one *member) (word member, inner []member, known bool) {
+	switch {
+	case one.UserAlias != "":
+		word, inner = member{User: &one.UserAlias}, a.Users[one.UserAlias]
+	case one.BecomeAlias != "":
+		word, inner = member{User: &one.BecomeAlias}, a.Become[one.BecomeAlias]
+	case one.HostAlias != "":
+		word, inner = member{Host: one.HostAlias}, a.Hosts[one.HostAlias]
+	case one.CommandAlias != "":
+		word, inner = member{Command: one.CommandAlias}, a.Commands[one.CommandAlias]
+	default:
+		return *one, nil, false
+	}
+
+	return word, inner, inner != nil
 }
 
 // person is an account with all its groups.
@@ -118,6 +173,8 @@ func (r *reader) sudoers(section *section, root person) ruleList {
 	}
 
 	type document struct {
+		aliases
+
 		Specs    []spec     `json:"User_Specs"`
 		Defaults []defaults `json:"Defaults"`
 	}
@@ -149,8 +206,17 @@ func (r *reader) sudoers(section *section, root person) ruleList {
 	}
 
 	list := ruleList{
-		known: true, specs: rules.Specs, defaults: slices.Concat(rules.Defaults, become.Defaults), host: r.host(section), root: root,
+		known: true, specs: rules.Specs, aliases: rules.aliases, defaults: slices.Concat(rules.Defaults, become.Defaults), host: r.host(section), root: root,
 	}
+	for i := range list.specs {
+		one := &list.specs[i]
+		one.Users, one.Hosts = list.aliases.resolve(one.Users, deepest), list.aliases.resolve(one.Hosts, deepest)
+	}
+
+	for i := range list.defaults {
+		list.defaults[i].For = list.aliases.resolve(list.defaults[i].For, deepest)
+	}
+
 	if r.server.Clock != nil {
 		list.now = r.server.Clock.Server
 	}
@@ -162,6 +228,7 @@ func (r *reader) sudoers(section *section, root person) ruleList {
 
 // grant is what the rules give one user on this server.
 type grant struct {
+	who   *person
 	rules []string
 	// allowed are the commands that no later rule took back. Everything says that every command is one of them, as root.
 	allowed    []permit
@@ -176,14 +243,14 @@ type grant struct {
 // permit is a command and the users that it can run as.
 type permit struct {
 	command, as string
-	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with another
-	// group.
+	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with a
+	// group that the user does not have.
 	asRoot, onlyRoot, grouped bool
 }
 
 // grant follows all rules in their order, because a later one can take back what an earlier one gave.
 func (l *ruleList) grant(one *person) grant {
-	given := grant{ways: l.ways(one)}
+	given := grant{who: one, ways: l.ways(one)}
 
 	for _, spec := range l.specs {
 		user, here := decide(spec.Users, one.is), decide(spec.Hosts, l.host.is)
@@ -225,9 +292,16 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		return
 	}
 
+	for _, part := range []*[]member{&rule.As, &rule.AsGroups, &rule.What} {
+		*part = l.aliases.resolve(*part, deepest)
+	}
+
+	// The rule as it stands has more than is read here, and the one that is read has what its names stand for.
 	var plain bytes.Buffer
-	if json.Compact(&plain, raw) == nil {
-		given.rules = append(given.rules, plain.String())
+
+	text, err := json.Marshal(rule)
+	if json.Compact(&plain, raw) == nil && err == nil {
+		given.rules = append(given.rules, plain.String()+string(text))
 	}
 
 	asRoot := l.asRoot(&rule, given.ways.become)
@@ -235,7 +309,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0}
+	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: rule.addsGroup(given.who)}
 
 	for i := range rule.What {
 		as.command = rule.What[i].Command
@@ -284,6 +358,18 @@ func (c *commands) become() string {
 	}
 
 	return string(text)
+}
+
+// addsGroup reports whether the commands can run with a group that the user does not have. One of the own groups counts
+// for sudo as a part of the user, also in a rule that names no group.
+func (c *commands) addsGroup(who *person) bool {
+	if len(c.As) > 1 || len(c.As) == 1 && (c.As[0].User == nil || *c.As[0].User != "") {
+		return len(c.AsGroups) > 0
+	}
+
+	return slices.ContainsFunc(c.AsGroups, func(one member) bool {
+		return one.Negated || !slices.ContainsFunc(who.groups, func(name string) bool { return one.User != nil && *one.User == name || one.Group == name })
+	})
 }
 
 // onlyRoot reports whether the commands run as nobody but root.

@@ -21,6 +21,8 @@ type logins struct {
 	signers map[string]bool
 	// doubts are the names of users by the reason why something about them is not known.
 	doubts map[string][]string
+	// refusesEmpty says that PAM takes no empty password.
+	refusesEmpty bool
 }
 
 func (l *logins) doubt(why, name string) {
@@ -34,6 +36,11 @@ func (r *reader) sshd(section *section, people []person, users []server.User) {
 	r.otherLogins(section)
 
 	seen := &logins{signers: map[string]bool{}, doubts: map[string][]string{}}
+	if pam := section.find("pam"); pam != nil {
+		seen.refusesEmpty = !slices.Contains(lines(pam.text()), "nullok")
+		r.modules(options(section.find("sshd").text()), pam)
+	}
+
 	for i := range users {
 		r.sshdFor(section, seen, &people[i], &users[i])
 	}
@@ -43,6 +50,19 @@ func (r *reader) sshd(section *section, people []person, users []server.User) {
 			r.unread("keys of "+some(seen.doubts[why])+" from "+program, "the program is not asked")
 		} else {
 			r.unread("how SSH lets in "+some(seen.doubts[why]), why)
+		}
+	}
+}
+
+// modules names what PAM asks for besides a password.
+func (r *reader) modules(general sshSettings, pam *item) {
+	if !general.is("usepam") {
+		return
+	}
+
+	for _, line := range lines(pam.text()) {
+		if name, found := strings.CutPrefix(line, "module "); found {
+			r.unread("what "+safe.Line(name)+" asks of a login over SSH", "only the settings of the SSH server are judged")
 		}
 	}
 }
@@ -82,6 +102,10 @@ func (r *reader) sshdFor(section *section, seen *logins, one *person, user *serv
 	found := access{}
 	if values.is("usepam") || !barred(section, one.name) {
 		found = values.access(one, user)
+	}
+
+	if user.Password == server.PasswordNone && values.is("usepam") && seen.refusesEmpty {
+		found.password = false
 	}
 
 	if found.why != "" {

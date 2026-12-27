@@ -16,20 +16,20 @@ import (
 )
 
 // people have a password that is their name with a word behind it, and jan is the one that some rules make them become.
-var people = []string{"gus", "finn", "hugo", "ines", "jan"}
+var people = []string{"gus", "finn", "hugo", "iris", "jan"}
 
 // setUpPeople makes accounts of every kind, a key for them, and a way to try passwords without a terminal.
 const setUpPeople = `
 systemctl stop nginx sleeper.socket 2> /dev/null || pkill nginx
 rm -rf /etc/nginx /etc/haproxy /etc/apache2 /etc/httpd /etc/caddy /etc/dovecot /etc/postfix /etc/letsencrypt
 groupadd staff 2> /dev/null; groupadd night
-for name in gus finn hugo ines jan; do useradd -m -s /bin/sh "$name"; echo "$name:$name-word" | chpasswd; done
+for name in gus finn hugo iris jan; do useradd -m -s /bin/sh "$name"; echo "$name:$name-word" | chpasswd; done
 echo 'root:root-word' | chpasswd
-usermod -aG staff finn; usermod -aG staff,night hugo; usermod -aG night ines
+usermod -aG staff finn; usermod -aG staff,night hugo; usermod -aG night iris
 for name in barred late empty; do useradd -m -s /bin/sh "$name"; echo "$name:$name-word" | chpasswd; done
 usermod -L barred
 usermod -e 2020-01-01 late
-passwd -d empty > /dev/null
+usermod -p '' empty
 # A wrong password costs two seconds otherwise, and there are thousands of them here.
 sed -i -e 's/pam_unix.so/pam_unix.so nodelay/' -e '/pam_faildelay/d' /etc/pam.d/* 2> /dev/null
 mkdir -p /etc/ssh/keys /srv/more
@@ -67,7 +67,7 @@ func (d dice) rules(address string) string {
 	}
 
 	hosts := []string{"ALL", "ALL", "ALL", "lab", "LAB", "la*", "web1-*", "!lab", "FARM", "HERE", address, address + "/8", "10.255.0.0/16", "192.0.2.0/255.255.255.0", "?ab"}
-	users := []string{"gus", "finn", "hugo", "ines", "FINN", "%staff", "%night", "#" + "ID", "CREW", "ALL", "!hugo", "!%night"}
+	users := []string{"gus", "finn", "hugo", "iris", "FINN", "%staff", "%night", "#" + "ID", "CREW", "ALL", "!hugo", "!%night"}
 	become := []string{"", "", "(ALL)", "(ALL:ALL)", "(root)", "(jan)", "(ALL,!root)", "(#0)", "(BOSS)", "(%staff)", "(:staff)", "(root,jan)"}
 	what := []string{"ALL", "ALL", "ALL", "!ALL", "/usr/bin/tac", "ALL, !/usr/bin/tac", "SHELLS", "!SHELLS"}
 
@@ -107,7 +107,7 @@ func (d dice) settings() (first, second string) {
 		main.WriteString(line() + "\n")
 	}
 
-	matches := []string{"User gus", "User hugo,ines", "Group staff", "User *,!finn", "Address 203.0.113.0/24", "User gus Address 203.0.113.0/24", "All", "Group night User ines"}
+	matches := []string{"User gus", "User hugo,iris", "Group staff", "User *,!finn", "Address 203.0.113.0/24", "User gus Address 203.0.113.0/24", "All", "Group night User iris"}
 
 	for _, file := range []*strings.Builder{&main, &more} {
 		for range d.IntN(4) {
@@ -142,7 +142,7 @@ ask() {
   done
   echo none
 }
-for name in gus finn hugo ines jan; do (echo "$name $(ask "$name")") & done
+for name in gus finn hugo iris jan; do (echo "$name $(ask "$name")") & done
 wait`
 
 // askSSH logs in with a key and with a password, and prints "NAME yes|no yes|no", the password first.
@@ -161,7 +161,7 @@ ask() {
   key=$(try "$1" -i /tmp/key -o IdentitiesOnly=yes -o PreferredAuthentications=publickey)
   echo "$1 $password $key"
 }
-for name in root gus finn hugo ines jan barred late empty; do ask "$name" & done
+for name in root gus finn hugo iris jan barred late empty; do ask "$name" & done
 wait
 kill "$(cat /tmp/second.pid)"
 rm -f /tmp/sshd.log`
@@ -200,7 +200,7 @@ func TestAccess(t *testing.T) {
 	}
 
 	address := m.truth(t, "ip -o -4 addr show up scope global | awk '{ sub(/\\/.*/, \"\", $4); print $4; exit }'")
-	id := m.truth(t, "id -u ines")
+	id := m.truth(t, "id -u iris")
 	penalties := m.truth(t, `if "$(command -v sshd)" -T | grep -qi persourcepenalties; then echo 'PerSourcePenalties no'; fi`)
 
 	compared, doubted := 0, 0
@@ -230,7 +230,7 @@ func TestAccess(t *testing.T) {
 			}
 		}
 
-		m.truth(t, "rm -rf /etc/ssh/keys ~gus/.ssh ~finn/.ssh ~hugo/.ssh ~ines/.ssh ~jan/.ssh ~barred/.ssh ~late/.ssh ~empty/.ssh /etc/ssh/sshd_config.d\nmkdir -p /srv/more /etc/ssh/keys\n"+
+		m.truth(t, "rm -rf /etc/ssh/keys ~gus/.ssh ~finn/.ssh ~hugo/.ssh ~iris/.ssh ~jan/.ssh ~barred/.ssh ~late/.ssh ~empty/.ssh /etc/ssh/sshd_config.d\nmkdir -p /srv/more /etc/ssh/keys\n"+
 			keys+"chown root /etc/ssh/keys\n"+put("/etc/sudoers", rules)+put("/etc/ssh/sshd_config", first)+put("/srv/more/x.conf", second)+
 			"chmod 440 /etc/sudoers; visudo -cf /etc/sudoers > /dev/null\n")
 
