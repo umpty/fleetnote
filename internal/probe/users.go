@@ -126,7 +126,7 @@ func (r *reader) passwords(section *section, users []server.User) {
 	}
 
 	if len(states) == 0 {
-		r.unread("passwords and rules for sudo", needsRoot)
+		r.unread("passwords and rules for sudo", r.closedOrMissing("there is no /etc/shadow"))
 
 		return
 	}
@@ -147,6 +147,15 @@ func (r *reader) passwords(section *section, users []server.User) {
 	}
 }
 
+// closedOrMissing returns the reason why something is not there, which for root is not a lack of rights.
+func (r *reader) closedOrMissing(reason string) string {
+	if r.server.Login.Root {
+		return reason
+	}
+
+	return needsRoot
+}
+
 func (r *reader) settings(section *section) *server.SSH {
 	values := map[string]string{}
 
@@ -156,12 +165,7 @@ func (r *reader) settings(section *section) *server.SSH {
 	}
 
 	if values["permitrootlogin"] == "" {
-		why := needsRoot
-		if r.server.Login.Root {
-			why = "sshd gave no answer"
-		}
-
-		r.unread("settings of the SSH server", why)
+		r.unread("settings of the SSH server", r.closedOrMissing("sshd gave no answer"))
 
 		return nil
 	}

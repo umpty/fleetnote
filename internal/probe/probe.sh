@@ -52,15 +52,21 @@ show /etc/debian_version
 item extended
 if [ -f /etc/apt/sources.list.d/ubuntu-esm-infra.sources ] || [ -f /etc/apt/sources.list.d/ubuntu-esm-infra.list ]; then echo yes; fi
 item container
-if has systemd-detect-virt; then
-  within 5 systemd-detect-virt --container
-elif [ -f /.dockerenv ]; then
-  echo docker
-elif [ -f /run/.containerenv ]; then
-  echo podman
-elif [ -r /run/systemd/container ]; then
-  show /run/systemd/container
+container=
+if has systemd-detect-virt; then container=$(within 5 systemd-detect-virt --container); fi
+if [ -z "$container" ] || [ "$container" = none ]; then
+  # An old systemd does not know every kind.
+  if [ -f /.dockerenv ]; then
+    container=docker
+  elif [ -f /run/.containerenv ]; then
+    container=podman
+  elif [ -r /run/systemd/container ]; then
+    container=$(show /run/systemd/container)
+  elif [ -r /run/host/container-manager ]; then
+    container=$(show /run/host/container-manager)
+  fi
 fi
+printf '%s\n' "$container"
 
 if [ "$(uname -s)" != Linux ]; then
   section end
@@ -479,7 +485,7 @@ item groups
 if has getent; then within 20 getent group; else show /etc/group; fi | awk -F: '$1 ~ /^(sudo|wheel|admin|docker|lxd|incus-admin)$/ { print $1 ":" $3 ":" $4 }'
 if [ "$root" -eq 0 ]; then
   item passwords
-  awk -F: '{ print $1 ":" ($2 == "" ? "none" : $2 ~ /^[!*]/ ? "locked" : "set") ":" $8 }' /etc/shadow 2> /dev/null
+  awk -F: '{ print $1 ":" ($2 == "" ? "none" : $2 ~ /^[$_]/ || length($2) == 13 ? "set" : "locked") ":" $8 }' /etc/shadow 2> /dev/null
   item sudoers
   cat /etc/sudoers /etc/sudoers.d/* 2> /dev/null | awk '/^[ \t]*[^#@ \t]+[ \t].*=/ && $1 !~ /^(Defaults|.*_Alias)/ { print $1 }'
   item sshd

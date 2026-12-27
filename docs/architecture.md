@@ -49,7 +49,7 @@ One goroutine for each server, at most `--parallel` of them at work. Each owns i
 | Other servers | The name in the list | List to ssh | A name that is an option of ssh | Names that start with `-` or hold spaces or control characters are refused, and `--` stands before the name |
 | The keys of the user | The connection | Server to user | A server uses the forwarded agent, or an open port of the configuration | Forwarding of agent, display and ports is turned off for every connection |
 | The identity of a server | The host key | Network | Somebody in between | The options about host keys are never set, so ssh refuses as it does for the user. Without a terminal no question can be answered by accident, also not that of a jump host |
-| The server | The script | User to server | A change of the server | Only commands that read. No program gets a temporary file. The tests compare the files of the server before and after |
+| The server | The script | User to server | A change of the server | Only commands that read, with their caches and logs turned off. The lab compares the files of the server before and after |
 
 Out of scope:
 

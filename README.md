@@ -89,7 +89,7 @@ Updates are read with apt, dnf, apk and pacman. Every other Linux is read withou
 
 ### What it does on a server
 
-It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror and never uses sudo. The one trace: on the Red Hat family `rpm` touches the lock files beside its database when root asks it something. The certificate check opens connections from the server to its own ports.
+It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror and never uses sudo. It leaves two traces: `rpm` and `podman` touch the lock files beside their databases when root asks them something. And the login is recorded like any other. The certificate check opens connections from the server to its own ports.
 
 A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and a slow one does not hold up the others.
 

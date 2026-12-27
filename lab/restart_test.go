@@ -34,7 +34,7 @@ func TestRestart(t *testing.T) {
 	m.read(t)
 
 	if changed := m.truth(t, `find /etc /usr /boot /home /root /opt /srv /var/cache /var/lib -xdev -newer /root/before -type f 2> /dev/null |
-		grep -v -e '^/var/lib/systemd/' -e 'rpmdb.sqlite-shm$' -e '^/var/lib/chrony/' -e '^/var/lib/NetworkManager/' || true`); changed != "" {
+		grep -v -e '^/var/lib/systemd/' -e 'rpmdb.sqlite-shm$' -e '^/var/lib/chrony/' -e '^/var/lib/lastlog/' -e '^/var/lib/rsyslog/' -e '^/var/lib/containers/storage/storage.lock$' -e '^/var/lib/NetworkManager/' || true`); changed != "" {
 		t.Errorf("these files changed: %s", changed)
 	}
 
@@ -110,7 +110,7 @@ func containers(t *testing.T, m machine) {
 
 	for _, engine := range engines {
 		m.truth(t, fmt.Sprintf(`%[1]s pull -q %[2]s > /dev/null
-			%[1]s run -d --name %[1]s-up --env SECRET=very-secret-7 --health-cmd false --health-interval 1s --health-retries 1 %[2]s sleep 100000 very-secret-8 > /dev/null
+			%[1]s run -d --name %[1]s-up --env SECRET=very-secret-7 --health-cmd false --health-interval 1s --health-retries 1 %[2]s sh -c 'sleep 100000' very-secret-8 > /dev/null
 			%[1]s run --name %[1]s-done %[2]s true
 			sleep 5`, engine, image))
 

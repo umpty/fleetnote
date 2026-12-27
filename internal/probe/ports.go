@@ -53,12 +53,7 @@ func (r *reader) ports() {
 	}
 
 	if hidden {
-		why := needsRoot
-		if r.server.Login.Root {
-			why = "the system does not tell"
-		}
-
-		r.unread("programs behind some ports", why)
+		r.unread("programs behind some ports", r.closedOrMissing("the system does not tell"))
 	}
 
 	slices.SortFunc(found, func(a, b server.Port) int {

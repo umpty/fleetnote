@@ -39,9 +39,20 @@ func wait(amount int) string {
 }
 
 func (v *verdict) restart(restart *server.Restart) {
-	if restart != nil && restart.Needed {
-		v.addf(server.Notice, server.TopicRestart, "a restart is needed: %s", strings.Join(restart.Reasons, ", "))
+	if restart == nil || !restart.Needed {
+		return
 	}
+
+	const shown = 2
+
+	reasons := restart.Reasons
+	text := strings.Join(reasons[:min(len(reasons), shown)], ", ")
+
+	if left := len(reasons) - shown; left > 0 {
+		text += " and " + words.Count(left, "other reason")
+	}
+
+	v.addf(server.Notice, server.TopicRestart, "a restart is needed: %s", text)
 }
 
 func (v *verdict) certificates(certificates []*server.Certificate) {
