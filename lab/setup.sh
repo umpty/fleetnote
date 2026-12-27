@@ -1,0 +1,95 @@
+#!/bin/sh
+set -eu
+
+if command -v apt-get > /dev/null; then
+  export DEBIAN_FRONTEND=noninteractive
+  if grep -q bullseye /etc/os-release; then
+    # Its packages have left the mirrors.
+    sed -i -e '/^deb /d' -e 's/^# deb http:/deb [check-valid-until=no] http:/' /etc/apt/sources.list
+  fi
+  apt-get update
+  apt-get install -y openssh-server systemd systemd-sysv cron nginx-light openssl iproute2 sudo procps
+elif command -v dnf > /dev/null; then
+  dnf install -y openssh-server openssh-clients systemd cronie nginx openssl iproute sudo procps-ng util-linux findutils shadow-utils
+  dnf makecache
+elif command -v zypper > /dev/null; then
+  zypper --non-interactive install openssh-server openssh-clients systemd cron nginx openssl iproute2 sudo procps util-linux findutils gawk
+elif command -v apk > /dev/null; then
+  apk update
+  apk add openssh openrc nginx openssl iproute2 sudo shadow procps
+elif command -v pacman > /dev/null; then
+  pacman -Sy --noconfirm archlinux-keyring
+  pacman -S --noconfirm --needed openssh cronie nginx openssl iproute2 sudo procps-ng
+fi
+
+ssh-keygen -A
+useradd -m -s /bin/sh ops
+admins=sudo
+getent group sudo > /dev/null || admins=wheel
+groupadd -f "$admins"
+useradd -m -s /bin/sh -G "$admins" boss
+useradd -m -s /bin/sh ruled
+useradd -m -s /bin/sh gone
+useradd -m -s "$(command -v nologin || echo /sbin/nologin)" robot
+echo 'boss:a long password for a test' | chpasswd
+usermod -p '*' ops
+usermod -p '*' ruled
+usermod -e 2020-01-01 gone
+echo 'ruled ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ruled
+chmod 440 /etc/sudoers.d/ruled
+
+mkdir -p /etc/nginx/conf.d /etc/lab /srv/dumps/deep "/srv/two words" /etc/letsencrypt/live/kept.example
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/shop.key -out /etc/lab/shop.pem -days 400 \
+  -subj /CN=shop.example -addext 'subjectAltName=DNS:shop.example,DNS:www.shop.example,IP:10.1.2.3'
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/other.key -out /etc/lab/other.pem -days 5 -subj /CN=other.example
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/kept.key -out /etc/letsencrypt/live/kept.example/cert.pem -days 90 -subj /CN=kept.example
+cat /etc/lab/other.key >> /etc/lab/other.pem
+chmod 700 /etc/letsencrypt/live
+chmod 600 /etc/lab/other.pem /etc/lab/*.key
+cat > /etc/nginx/nginx.conf << 'END'
+events {}
+http {
+  server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    server_name shop.example www.shop.example;
+    ssl_certificate /etc/lab/shop.pem; ssl_certificate_key /etc/lab/shop.key;
+  }
+  server {
+    listen 443 ssl;
+    listen 127.0.0.1:8080;
+    server_name other.example;
+    ssl_certificate "/etc/lab/other.pem";
+    ssl_certificate_key /etc/lab/other.key;
+  }
+}
+END
+
+printf 'one\n' > /srv/dumps/old.sql
+touch -d '2026-01-02 03:04:05' /srv/dumps/old.sql
+printf 'three\n' > /srv/dumps/deep/new.sql
+touch -d '2026-02-03 04:05:06' /srv/dumps/deep/new.sql
+: > '/srv/two words/empty.sql'
+
+if [ -d /etc/systemd/system ]; then
+  cd /etc/systemd/system
+  printf '[Unit]\nDescription=Broken by design\n[Service]\nType=oneshot\nExecStart=/bin/false\n' > broken.service
+  printf '[Service]\nType=oneshot\nExecStart=/bin/true\n' > restic.service
+  printf '[Timer]\nOnCalendar=*-*-* 03:04:05\nPersistent=yes\n[Install]\nWantedBy=timers.target\n' > restic.timer
+  printf '[Timer]\nOnBootSec=50h\nUnit=restic.service\n[Install]\nWantedBy=timers.target\n' > later.timer
+  # There is no terminal for these in a container, so they fail some time after the start.
+  systemctl mask getty@tty1.service console-getty.service
+  systemctl enable restic.timer later.timer nginx
+  systemctl enable ssh 2> /dev/null || systemctl enable sshd
+  printf '#!/bin/sh\nexec /sbin/init\n' > /start
+else
+  printf '#!/bin/sh\nmkdir -p /run/nginx\nnginx\nexec /usr/sbin/sshd -D -e\n' > /start
+fi
+chmod +x /start
+
+mkdir -p /etc/cron.d /var/spool/cron
+printf 'SECRET=very-secret-1\n7 5 * * 1 root TOKEN=very-secret-2 /usr/bin/true --password very-secret-3 | logger -t x\n' > /etc/cron.d/lab
+if command -v crontab > /dev/null; then
+  printf '@daily fetch -u me:very-secret-4 https://example.org\n' | crontab -
+  printf '*/5 * * * * "very-secret-5" x\n' | crontab -u ops -
+fi

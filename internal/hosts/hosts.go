@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -83,22 +84,31 @@ func parse(line string) (Host, error) {
 	}
 
 	for _, word := range words[1:] {
-		name, value, _ := strings.Cut(word, "=")
-		if value == "" || strings.ContainsFunc(value, unicode.IsControl) {
-			return Host{}, fmt.Errorf("%q %w", word, ErrSetting)
-		}
-
-		switch name {
-		case "site":
-			host.Sites = append(host.Sites, value)
-		case "backup":
-			host.Backups = append(host.Backups, value)
-		default:
-			return Host{}, fmt.Errorf("%q %w: there are site=NAME and backup=PATH", word, ErrSetting)
+		if err := host.set(word); err != nil {
+			return Host{}, err
 		}
 	}
 
 	return host, nil
+}
+
+func (h *Host) set(word string) error {
+	name, value, _ := strings.Cut(word, "=")
+
+	switch {
+	case value == "" || strings.ContainsFunc(value, unicode.IsControl):
+		return fmt.Errorf("%q %w", word, ErrSetting)
+	case name == "site" && !regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`).MatchString(value):
+		return fmt.Errorf("%q %w: a site is a name such as example.org", word, ErrSetting)
+	case name == "site":
+		h.Sites = append(h.Sites, value)
+	case name == "backup":
+		h.Backups = append(h.Backups, value)
+	default:
+		return fmt.Errorf("%q %w: there are site=NAME and backup=PATH", word, ErrSetting)
+	}
+
+	return nil
 }
 
 // split cuts a line at spaces, except in double quotes, and ends it at a # that starts a word.

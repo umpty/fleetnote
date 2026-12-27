@@ -39,6 +39,7 @@ func TestTellsSizes(t *testing.T) {
 	for size, want := range map[uint64]string{
 		0:           "0 B",
 		1023:        "1023 B",
+		1<<30 - 1:   "1.0 GiB",
 		1024:        "1.0 KiB",
 		10 << 20:    "10 MiB",
 		3900 << 20:  "3.8 GiB",

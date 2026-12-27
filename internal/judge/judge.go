@@ -15,6 +15,10 @@ const (
 	memoryScarce   = 95
 	clockDrift     = 5 * time.Minute
 	supportWarning = 90 * words.Day
+	listOld        = 14 * words.Day
+	backupOld      = 8 * words.Day
+	imageOld       = 365 * words.Day
+	mostUnits      = 10
 )
 
 // Findings returns what is wrong and what will be, in the order of the report.
@@ -22,8 +26,15 @@ func Findings(from *server.Server) []server.Finding {
 	verdict := &verdict{now: now(from), findings: []server.Finding{}}
 
 	verdict.support(from.System)
+	verdict.updates(from.Updates)
+	verdict.restart(from.Restart)
+	verdict.certificates(from.Certificates)
+	verdict.jobs(from.FailedUnits, from.Jobs)
 	verdict.disks(from.Disks)
 	verdict.memory(from.Memory)
+	verdict.containers(from.Containers)
+	verdict.users(from.Users)
+	verdict.backups(from.Backups)
 	verdict.clock(from.Clock)
 
 	return verdict.findings

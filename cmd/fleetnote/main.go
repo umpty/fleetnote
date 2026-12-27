@@ -170,7 +170,7 @@ func (s *settings) print() (text string, printed bool, err error) {
 	case s.version:
 		return "fleetnote " + version() + "\n", true, nil
 	case s.showScript:
-		return probe.New().Script(), true, nil
+		return probe.New(nil, nil).Script(), true, nil
 	case s.manual:
 		return manual(), true, nil
 	case s.completions != "":

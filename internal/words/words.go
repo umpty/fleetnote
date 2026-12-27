@@ -42,7 +42,9 @@ func Size(bytes uint64) string {
 	value := float64(bytes)
 	unit := 0
 
-	for value >= step && unit < len(units)-1 {
+	const almost = step - 0.5
+
+	for value >= almost && unit < len(units)-1 {
 		value /= step
 		unit++
 	}

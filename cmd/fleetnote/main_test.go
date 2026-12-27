@@ -161,7 +161,7 @@ func TestReportsServers(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{good, 0, "  support       until 2030-06-30, by the LTS team from 2028-08-09\n  disk          / 56% of 3.9 MiB\n", ""},
+		{good, 0, "  disk          / 56% of 3.9 MiB\n  memory        488 MiB of 977 MiB left\n", ""},
 		{"old", 0, "  fault         support ended on 2020-06-30\n", ""},
 		{"full", 0, "  fault         / is 100% full\n", ""},
 		{"half", 3, "  in part       the connection was lost", "fleetnote: half: "},
