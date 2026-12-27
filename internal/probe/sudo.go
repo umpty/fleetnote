@@ -511,15 +511,16 @@ func (l *ruleList) admin(one *person, given *grant, digest func(string) string) 
 // rights names what the rules for sudo give. Everything has the rest in it.
 func (g *grant) rights() []string {
 	found := []string{}
+	asked := g.asked()
 
 	if g.everything {
-		return append(found, g.asked("sudo", g.free))
+		return append(found, "sudo"+asked[g.free])
 	}
 
 	isEditor := func(one permit) bool { return one.command == editor && one.asRoot }
 
 	if at := slices.IndexFunc(g.allowed, isEditor); at >= 0 {
-		found = append(found, g.asked("sudo to edit every file", g.allowed[at].free))
+		found = append(found, "sudo to edit every file"+asked[g.allowed[at].free])
 	}
 
 	if slices.ContainsFunc(g.allowed, func(one permit) bool { return !isEditor(one) }) {
@@ -529,13 +530,13 @@ func (g *grant) rights() []string {
 	return found
 }
 
-// asked adds the one whose password sudo asks for, when that is somebody else.
-func (g *grant) asked(way string, isFree bool) string {
-	if !isFree && g.ways.password != "" && g.ways.password != g.who.name {
-		way += " with the password of " + safe.Line(g.ways.password)
+// asked names the one whose password sudo asks for when a rule is not free of that, and it is somebody else.
+func (g *grant) asked() map[bool]string {
+	if g.ways.password == "" || g.ways.password == g.who.name {
+		return nil
 	}
 
-	return way
+	return map[bool]string{false: " with the password of " + safe.Line(g.ways.password)}
 }
 
 // powerful returns the groups that make their members administrators without a rule. Some usually have a rule, and

@@ -72,17 +72,14 @@ func (l *list) rights(before, after *server.User) {
 		return
 	}
 
+	// The rules were read for the first time, and some groups count only without them.
 	doubt := ""
 	if unread && after.Rules != "" {
-		doubt = ", or it was not read the last time"
+		doubt, gone = ", or it was not read the last time", nil
 	}
 
 	for _, way := range added {
 		l.addf(server.TopicUsers, "%s", power(after.Name, way, "is", "may")+doubt)
-	}
-
-	if doubt != "" {
-		return
 	}
 
 	for _, way := range gone {
