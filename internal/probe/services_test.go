@@ -75,6 +75,17 @@ func TestDecidesAboutARestart(t *testing.T) {
 	}
 }
 
+func TestDoesNotDecideWithoutTheListOfKernels(t *testing.T) {
+	t.Parallel()
+
+	got := read(t, head+clock+"\n@= restart\n\n@> modules\n6.12.1\n\n@> kernels\n@. 124\n"+tail)
+	equal(t, "restart", got.Restart, null)
+	expectUnread(t, got, "restart: it took too long")
+
+	got = read(t, head+clock+"\n@= restart\n\n@> modules\n6.12.1\n\n@> kernels\n@. 1\n"+tail)
+	equal(t, "restart", got.Restart, `{"needed":false,"reasons":[]}`)
+}
+
 func TestDoesNotDecideAboutTheRestartOfAContainer(t *testing.T) {
 	t.Parallel()
 

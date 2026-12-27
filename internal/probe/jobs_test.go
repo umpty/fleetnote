@@ -137,9 +137,10 @@ func TestNamesTheTablesThatAreClosed(t *testing.T) {
 	t.Parallel()
 
 	got := read(t, head+"\n@= jobs\nyes\n\n@> failed\n\n@> timers\n\n@> table /etc/cron.d/x\n@. 44\n\n@> user web\n@. 52\n"+
-		"\n@> crontabs\n@. 44\n\n@> own\nno crontab for ops\n@. 1\n"+tail)
+		"\n@> tables /etc/cron.d\n@. 44\n\n@> crontabs\n@. 44\n\n@> own\nno crontab for ops\n@. 1\n"+tail)
 	equal(t, "jobs", got.Jobs, "[]")
-	expectUnread(t, got, "crontab /etc/cron.d/x: it needs root", "crontab of web: it is too large", "crontabs of other users: it needs root")
+	expectUnread(t, got, "crontab /etc/cron.d/x: it needs root", "crontab of web: it is too large", "crontabs in /etc/cron.d: it needs root",
+		"crontabs of other users: it needs root")
 
 	got = read(t, head+"\n@= jobs\nyes\n\n@> failed\n\n@> timers\n\n@> own\n@daily run\n"+tail)
 	equal(t, "jobs", got.Jobs, `[{"kind":"cron","name":"run","when":"@daily","user":"ops","last":null,"next":null,"digest":"#3"}]`)

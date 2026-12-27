@@ -95,7 +95,7 @@ func closedDocker(item *item) string {
 	case "docker rootless":
 		return "some of it runs without root, for one user only"
 	case "docker stopped":
-		return "it does not run, and a question would start it"
+		return "its service does not run, and a question could start it"
 	case "docker closed":
 		return "it needs root or the group docker"
 	case "docker missing":

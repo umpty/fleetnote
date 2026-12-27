@@ -19,7 +19,7 @@ func TestEngines(t *testing.T) {
 
 		m.leavesNothing(t, "with docker stopped and its socket open", func() {
 			one := m.look(t)
-			says(t, one, "containers of docker", "it does not run, and a question would start it")
+			says(t, one, "containers of docker", "its service does not run, and a question could start it")
 			same(t, "containers", one.Containers, nil)
 			m.read(t)
 		})

@@ -60,6 +60,11 @@ func says(t *testing.T, one *server.Server, what, why string) {
 func changes(t *testing.T, m machine) {
 	m.look(t)
 
+	power := "erin is an administrator by sudo"
+	if strings.Contains(m.truth(t, "sudo -n -l -U erin || true"), "targetpw") {
+		power = "erin has other rules for sudo"
+	}
+
 	if again := m.look(t); len(again.Changes) > 0 {
 		t.Errorf("a second look at the same server says %+v", again.Changes)
 	}
@@ -83,13 +88,19 @@ func changes(t *testing.T, m machine) {
 
 	all := strings.Join(texts, "\n")
 	for _, want := range []string{
-		"8080/tcp listens on 0.0.0.0 instead of 127.0.0.1", "erin is an administrator by sudo", "ruled has other rules for sudo",
+		"8080/tcp listens on 0.0.0.0 instead of 127.0.0.1", power, "ruled has other rules for sudo",
 		" of ops has other limits", "carl has a new key ", "job /usr/bin/true, 7 5 * * 1, root has other arguments",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("nothing says %q:\n%s", want, all)
 		}
 	}
+
+	// Some rules for safe servers close this folder.
+	m.truth(t, "chmod 700 /etc/cron.d")
+
+	_, ops, _ := m.read(t)
+	says(t, ops, "crontabs in /etc/cron.d", "it needs root")
 }
 
 // silentPort stops the web server without closing its port, and fleetnote asks it for more than fifty names.

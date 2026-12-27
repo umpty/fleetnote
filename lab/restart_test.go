@@ -153,7 +153,7 @@ func containers(t *testing.T, m machine) {
 	m.truth(t, "gpasswd -d ops docker > /dev/null; systemctl stop docker.service; systemctl start docker.socket")
 	m.leavesNothing(t, "with docker stopped and its socket open", func() {
 		root, ops, _ = m.read(t)
-		says(t, root, "containers of docker", "it does not run, and a question would start it")
+		says(t, root, "containers of docker", "its service does not run, and a question could start it")
 	})
 	same(t, "docker", m.truth(t, "systemctl is-active docker.service || true"), "inactive")
 }

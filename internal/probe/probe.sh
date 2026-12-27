@@ -428,6 +428,10 @@ fi
 for table in /etc/crontab /etc/cron.d/*; do
   if [ -e "$table" ]; then file "table $table" "$table" 1048576; fi
 done
+if [ -d /etc/cron.d ] && { [ ! -r /etc/cron.d ] || [ ! -x /etc/cron.d ]; }; then
+  item "tables /etc/cron.d"
+  ended 44
+fi
 if [ -e /etc/anacrontab ]; then file anacron /etc/anacrontab 1048576; fi
 closed=
 for folder in /var/spool/cron/crontabs /var/spool/cron /etc/crontabs; do

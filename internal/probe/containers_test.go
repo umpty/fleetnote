@@ -87,7 +87,7 @@ func TestDoesNotCallAClosedEngineEmpty(t *testing.T) {
 		{"docker without containers", "\n@> docker\n", "[]", ""},
 		{"docker for others", "\n@> docker closed\n@. 44\n", null, "containers of docker: it needs root or the group docker"},
 		{"docker without a program", "\n@> docker missing\n", null, "containers of docker: the server has no docker command that leaves nothing behind"},
-		{"docker stopped", "\n@> docker stopped\n", null, "containers of docker: it does not run, and a question would start it"},
+		{"docker stopped", "\n@> docker stopped\n", null, "containers of docker: its service does not run, and a question could start it"},
 		{"docker with an error", "\n@> docker\n@. 1\n", null, "containers of docker: it gave no answer"},
 		{"docker too slow", "\n@> docker\n@. 124\n", null, "containers of docker: it gave no answer"},
 		{"docker of a user", "\n@> docker rootless\n", "[]", "containers of docker: some of it runs without root, for one user only"},

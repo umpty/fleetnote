@@ -27,6 +27,13 @@ func (r *reader) restart() {
 		return
 	}
 
+	// The code of dpkg-query is 1 when there is no kernel.
+	if packages := section.find("kernels"); packages != nil && packages.fault() != "" && !packages.is(codeNothing) {
+		r.unread(topic, packages.fault())
+
+		return
+	}
+
 	installed := kernels(section)
 
 	if reason := installed.newerThan(lines(r.answer.get("system").main().text())); reason != "" {
