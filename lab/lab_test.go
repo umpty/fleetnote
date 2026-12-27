@@ -399,6 +399,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 
 	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
+	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
 	same(t, "keys of nobody", found["boss"].Keys, []server.Key{})
 	same(t, "rules", []string{found["ruled"].Admin, found["grouped"].Admin}, []string{"sudo", "group keepers"})
 

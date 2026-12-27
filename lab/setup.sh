@@ -43,6 +43,9 @@ usermod -e 2020-01-01 gone
 echo 'ruled ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ruled
 chmod 440 /etc/sudoers.d/ruled
 
+mkdir -p ~grouped/.ssh
+mkfifo ~grouped/.ssh/authorized_keys
+
 mkdir -p /etc/nginx/conf.d /etc/lab /srv/dumps/deep "/srv/two words" /etc/letsencrypt/live/kept.example
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/shop.key -out /etc/lab/shop.pem -days 400 \
   -subj /CN=shop.example -addext 'subjectAltName=DNS:shop.example,DNS:www.shop.example,IP:10.1.2.3'
