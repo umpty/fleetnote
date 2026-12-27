@@ -56,6 +56,8 @@ func TestJudgesCertificates(t *testing.T) {
 		certificate("future", -2*words.Day, 90*words.Day, true),
 	}
 	one.Certificates[5].Names = nil
+	one.Certificates = append(one.Certificates, certificate("named", 90*words.Day, -3*words.Day, true))
+	one.Certificates[8].Seen = []string{"/a"}
 
 	expect(t, one,
 		"fault certificates: a certificate without a name ended 3 days ago (port 443, /a)",
@@ -63,7 +65,8 @@ func TestJudgesCertificates(t *testing.T) {
 		"notice certificates: soon ends in 15 days (port 443, /a)",
 		"notice certificates: yearly ends in 20 days (port 443, /a)",
 		"notice certificates: short and late ends in 24 hours (port 443, /a)",
-		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)")
+		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)",
+		"notice certificates: named ended 3 days ago, and a setting names it (/a)")
 
 	one.Clock = nil
 	expect(t, one)

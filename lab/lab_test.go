@@ -156,6 +156,14 @@ func write(t *testing.T, path, text string) {
 	}
 }
 
+// fleetnote runs in a home of its own.
+func (m machine) fleetnote(arguments ...string) *exec.Cmd {
+	command := exec.Command(m.binary, append([]string{"--ssh-config", filepath.Join(m.folder, "ssh")}, arguments...)...)
+	command.Env = append(os.Environ(), "HOME="+m.folder, "XDG_CONFIG_HOME="+m.folder+"/config", "XDG_STATE_HOME="+m.folder+"/state")
+
+	return command
+}
+
 // read runs fleetnote, as root and as an ordinary user.
 func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 	t.Helper()
@@ -163,8 +171,7 @@ func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 	const list = "root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n" +
 		"ops backup=/srv/dumps backup=/root/x\n"
 
-	command := exec.Command(m.binary, "--ssh-config", filepath.Join(m.folder, "ssh"), "--hosts", "-", "--json")
-	command.Env = append(os.Environ(), "HOME="+m.folder, "XDG_CONFIG_HOME="+m.folder+"/config", "XDG_STATE_HOME="+m.folder+"/state")
+	command := m.fleetnote("--hosts", "-", "--json")
 	command.Stdin = strings.NewReader(list)
 	command.Stderr = os.Stderr
 

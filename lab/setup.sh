@@ -82,6 +82,7 @@ printf 'ssl_cert = </etc/lab/imap1.pem\n' > /etc/dovecot/conf.d/10-ssl.conf
 printf 'ssl_server_cert_file = /etc/lab/imap2.pem\n' > /etc/dovecot/dovecot.conf
 printf '<VirtualHost *:443>\n  ServerName www.web1.example:443\n  SSLCertificateFile "/etc/lab/web1.pem"\n</VirtualHost>\n' > /etc/httpd/conf.d/web.conf
 printf '  sslcertificatefile /etc/lab/web2.pem\n  #SSLCertificateFile /etc/lab/unused.pem\n' > /etc/apache2/sites-enabled/web.conf
+printf 'SSLCertificateFile /etc/lab/unused.pem\n' > /etc/httpd/conf.d/web.conf.bak
 printf 'SSLCertificateFile /etc/lab/unused.pem\n' > /etc/apache2/sites-available/unused.conf
 printf 'caddy1.example, https://www.caddy1.example {\n\ttls /etc/lab/caddy1.pem /etc/lab/caddy1.key\n}\n' > /etc/caddy/Caddyfile
 

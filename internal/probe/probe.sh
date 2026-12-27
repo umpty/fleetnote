@@ -281,7 +281,8 @@ if [ -d /etc/letsencrypt ] && [ ! -x /etc/letsencrypt ]; then unread folder /etc
 [ -z "$configs" ] || found=$(
   # shellcheck disable=SC2086
   find -L $configs -maxdepth 5 \( -name 'sites-available*' -o -name '*-available' \) -prune -o \
-    -type f -size -1024k ! -name '*.pem' ! -name '*.key' ! -name '*.crt' -exec awk '
+    -type f -size -1024k ! -name '*.pem' ! -name '*.key' ! -name '*.crt' \
+    ! -name '*~' ! -name '*.bak' ! -name '*.old' ! -name '*.orig' ! -name '*.save' ! -name '*.disabled' ! -name '*.dpkg-*' ! -name '*.rpm*' ! -name '*.sw?' -exec awk '
     function place(path, base) {
       gsub(/["\047<,]/, "", path)
       if (path == "" || path ~ /[$%{]/) return

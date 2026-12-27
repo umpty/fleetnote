@@ -56,7 +56,7 @@ One goroutine for each server, at most `--parallel` of them at work. Each owns i
 | The other servers in the report | A server that is slow or never stops | Server to user | One server holds up the run or fills the memory | A time limit for each server, 16 MiB of answer, and 64 KiB of messages. ssh is ended with everything it started |
 | The facts | Files of users on the server, such as a crontab | User of the server to its report | Text that looks like another section | The mark is random for every connection |
 | Other servers | The name in the list | List to ssh | A name that is an option of ssh | Names that start with `-` or hold spaces or control characters are refused, and `--` stands before the name |
-| The keys of the user | The connection | Server to user | A server uses the forwarded agent, or an open port of the configuration | Forwarding of agent, display and ports is turned off for every connection |
+| The keys of the user | The connection | Server to user | A server uses the forwarded agent, or an open port of the configuration | Forwarding of agent, display and ports is turned off for the connection to the server. A jump host gets what the configuration says, as with `ssh` |
 | The identity of a server | The host key | Network | Somebody in between | The options about host keys are never set, so ssh refuses as it does for the user. Without a terminal no question can be answered by accident, also not that of a jump host |
 | The server | The script | User to server | A change of the server | Only commands that read, with their caches and logs turned off. The lab compares the files of the server before and after |
 

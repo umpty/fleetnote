@@ -253,7 +253,12 @@ func (s *settings) hosts() ([]hosts.Host, error) {
 
 	if len(s.servers) == 0 {
 		if len(list) == 0 {
-			return nil, fmt.Errorf("%w: name them, or write a list in %s", errNoServers, listPlace())
+			place := listPlace()
+			if folder := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(folder) {
+				place = filepath.Join(folder, listName)
+			}
+
+			return nil, fmt.Errorf("%w: name them, or write a list in %s", errNoServers, place)
 		}
 
 		return hosts.Unique(list), nil

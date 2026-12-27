@@ -456,8 +456,8 @@ code {
 }
 
 @media print {
-  .facts,
-  .notes {
+  .notes,
+  tr {
     break-inside: avoid-page;
   }
 

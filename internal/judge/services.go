@@ -64,6 +64,9 @@ func (v *verdict) certificates(certificates []*server.Certificate) {
 		left := one.Ends.Sub(v.now)
 
 		switch {
+		case left < 0 && one.InUse && !one.Shown():
+			v.addf(server.Notice, server.TopicCertificates, "%s ended %s ago, and a setting names it (%s)",
+				one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
 		case left < 0 && one.InUse:
 			v.addf(server.Fault, server.TopicCertificates, "%s ended %s ago (%s)", one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
 		case left < 0:

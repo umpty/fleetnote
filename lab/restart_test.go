@@ -42,6 +42,11 @@ func TestRestart(t *testing.T) {
 	upgrade(t, m)
 	compare(t, m, "after the updates", true)
 
+	for _, name := range []string{"root", "ops"} {
+		text, err := m.fleetnote(name).CombinedOutput()
+		t.Logf("%v\n%s", err, text)
+	}
+
 	if left := m.truth(t, "uname -r -v"); left != before {
 		t.Fatalf("the kernel changed from %s to %s without a restart", before, left)
 	}

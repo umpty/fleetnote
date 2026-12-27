@@ -26,7 +26,10 @@ func TestRunsTheScript(t *testing.T) {
 	}
 
 	got := strings.Split(strings.TrimSpace(string(answer.Output)), "\n")
-	for _, want := range []string{"-a", "-x", "BatchMode=yes", "ClearAllForwardings=yes", "ConnectTimeout=75", "LogLevel=ERROR", "never", "echo hello"} {
+	for _, want := range []string{
+		"-a", "-x", "BatchMode=yes", "ClearAllForwardings=yes", "ConnectTimeout=75", "LogLevel=ERROR",
+		"ControlMaster=no", "PermitLocalCommand=no", "RemoteCommand=none", "never", "echo hello",
+	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("ssh got %q, want %q in it", got, want)
 		}

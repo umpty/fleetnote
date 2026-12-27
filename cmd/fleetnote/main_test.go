@@ -143,7 +143,7 @@ func TestAnswersWithoutAServer(t *testing.T) {
 		{name: "zsh", arguments: []string{completions, "zsh"}, stdout: "#compdef fleetnote"},
 		{name: "fish", arguments: []string{completions, "fish"}, stdout: "complete -c fleetnote -l ssh-config"},
 		{name: "other shell", arguments: []string{completions, "tcsh"}, code: 2, stderr: `"tcsh" is not a shell`},
-		{name: "no server", code: 2, stderr: "no servers given: name them, or write a list in ~"},
+		{name: "no server", code: 2, stderr: "/fleetnote/hosts\nusage: "},
 		{name: "unknown option", arguments: []string{"--unknown"}, code: 2, stderr: usage},
 		{name: "server that is an option", arguments: []string{"--", "-oProxyCommand=id"}, code: 2, stderr: "is not a name that ssh takes"},
 		{name: "timeout", arguments: []string{"--timeout", "10ms", good}, code: 2, stderr: "at least 1s"},
