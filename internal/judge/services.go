@@ -46,7 +46,7 @@ func (v *verdict) restart(restart *server.Restart) {
 	const shown = 2
 
 	reasons := restart.Reasons
-	text := strings.Join(reasons[:min(len(reasons), shown)], ", ")
+	text := strings.Join(reasons[:min(len(reasons), shown)], "; ")
 
 	if left := len(reasons) - shown; left > 0 {
 		text += " and " + words.Count(left, "other reason")

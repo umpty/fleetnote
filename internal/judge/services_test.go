@@ -32,7 +32,7 @@ func TestJudgesUpdatesAndRestart(t *testing.T) {
 	expect(t, one,
 		"notice updates: 2 updates for security wait",
 		"notice updates: its list of packages is 40 days old, so newer updates are not known",
-		"notice restart: a restart is needed: this, that and 1 other reason")
+		"notice restart: a restart is needed: this; that and 1 other reason")
 }
 
 func TestJudgesCertificates(t *testing.T) {

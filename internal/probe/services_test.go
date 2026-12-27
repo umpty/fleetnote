@@ -233,7 +233,12 @@ StateChangeTimestamp=Sat 2026-12-26 23:58:09 UTC
 Id=other.service
 Description=other.service
 
+Id=08baa0453effe2a91bd0f64f93d5d01e9289f5e05c762e7d20a8deea3a36c8a3-285979de53abaab3.service
+
 @> timers
+Id=08baa0453effe2a91bd0f64f93d5d01e9289f5e05c762e7d20a8deea3a36c8a3-285979de53abaab3.timer
+ActiveState=active
+
 NextElapseUSecRealtime=
 NextElapseUSecMonotonic=1d 1h 5.5s
 LastTriggerUSec=
@@ -367,7 +372,7 @@ func TestDoesNotCallAClosedEngineEmpty(t *testing.T) {
 		{"docker closed", null, "it needs root or the group docker"},
 		{"docker client", null, "the server has no docker command"},
 		{"docker 1", null, "it gave no answer"},
-		{"podman users", null, "only its own are told to a user"},
+		{"podman users", null, "it tells each user only about its own"},
 	} {
 		t.Run(test.note, func(t *testing.T) {
 			t.Parallel()

@@ -77,6 +77,7 @@ func TestFindsNothingInTheSameServer(t *testing.T) {
 
 	after := base()
 	after.Disks[0] = server.Disk{Mount: "/", Used: 69, Available: 31}
+	after.Ports = append(after.Ports, server.Port{Port: 44091, Protocol: tcp})
 	expect(t, base(), after)
 }
 
@@ -97,7 +98,7 @@ func TestFindsWhatChanged(t *testing.T) {
 	after.Containers = []server.Container{
 		{Name: web, Image: "nginx:2", State: "exited"}, {Name: "db", Image: "pg", State: running, Built: at(words.Day)}, {Name: "added"},
 	}
-	after.Ports = []server.Port{{Port: 22, Protocol: tcp, Open: true}, {Port: 5432, Protocol: tcp, Open: true}}
+	after.Ports = []server.Port{{Port: 22, Protocol: tcp, Open: true}, {Port: 5432, Protocol: tcp, Open: true}, {Port: 51820, Protocol: "udp", Open: true}}
 	after.Users = []server.User{
 		{Name: ops, Password: "locked", Keys: []server.Key{{Fingerprint: "SHA256:2"}}},
 		{Name: "came", Admin: "group sudo"},
@@ -128,6 +129,7 @@ func TestFindsWhatChanged(t *testing.T) {
 		"containers: web runs nginx:2 instead of nginx:1",
 		"containers: db has another build of pg",
 		"ports: 5432/tcp was opened",
+		"ports: 51820/udp was opened",
 		"ports: 5432/tcp (local) was closed",
 		"users: came may log in",
 		"users: left may no longer log in",
