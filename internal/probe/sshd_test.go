@@ -18,42 +18,45 @@ func told(value *bool) string {
 
 const (
 	usualSSH  = "permitrootlogin prohibit-password\npubkeyauthentication yes\npasswordauthentication yes\n"
-	noWay     = "no no"
-	bothWays  = "yes yes"
+	noWay     = "no" + " no"
+	bothWays  = "yes" + " yes"
 	onlyByKey = "no yes"
+	notTold   = "? ?"
+	isSet     = "set:"
+	isNone    = "none:"
 )
 
 func TestKnowsHowSSHLetsAUserIn(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct{ name, state, settings, want, unread string }{
-		{"both", "set:", usualSSH, bothWays, ""},
-		{"only a key", "set:", "pubkeyauthentication yes\npasswordauthentication no\n", onlyByKey, ""},
-		{"only a password", "set:", "pubkeyauthentication no\npasswordauthentication yes\n", "yes no", ""},
-		{"a dialog with PAM", "set:", "pubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication yes\nusepam yes\n", bothWays, ""},
-		{"a dialog without PAM", "set:", "pubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication yes\nusepam no\n", onlyByKey, ""},
+		{"both", isSet, usualSSH, bothWays, ""},
+		{"only a key", isSet, "pubkeyauthentication yes\npasswordauthentication no\n", onlyByKey, ""},
+		{"only a password", isSet, "pubkeyauthentication no\npasswordauthentication yes\n", "yes no", ""},
+		{"a dialog with PAM", isSet, "pubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication yes\nusepam yes\n", bothWays, ""},
+		{"a dialog without PAM", isSet, "pubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication yes\nusepam no\n", onlyByKey, ""},
 		{"expired", "set:20000", usualSSH, noWay, ""},
 		{"barred without PAM", "barred:", usualSSH, noWay, ""},
 		{"barred with PAM", "barred:", usualSSH + "usepam yes\n", bothWays, ""},
-		{"an empty password", "none:", usualSSH, onlyByKey, ""},
-		{"an empty password that is allowed", "none:", usualSSH + "permitemptypasswords yes\n", bothWays, ""},
-		{"an empty password and a list of methods", "none:", usualSSH + "permitemptypasswords yes\nauthenticationmethods publickey password\n", onlyByKey, ""},
-		{"on the list", "set:", usualSSH + "allowusers dora\nallowusers c*\n", bothWays, ""},
-		{"not on the list", "set:", usualSSH + "allowusers dora\n", noWay, ""},
-		{"kept out", "set:", usualSSH + "denyusers ca?l\n", noWay, ""},
-		{"a group", "set:", usualSSH + "allowgroups su*\n", bothWays, ""},
-		{"no group", "set:", usualSSH + "allowgroups staff\n", noWay, ""},
-		{"a group kept out", "set:", usualSSH + "denygroups sudo\n", noWay, ""},
-		{"from everywhere", "set:", usualSSH + "allowusers carl@*\n", bothWays, ""},
-		{"from one place", "set:", usualSSH + "allowusers carl@10.0.0.*\n", "? ?", "how SSH lets in carl: it depends on where the login comes from"},
-		{"kept out from one place", "set:", usualSSH + "denyusers carl@10.0.0.*\n", "? ?", "how SSH lets in carl: it depends on where the login comes from"},
-		{"one method", "set:", usualSSH + "authenticationmethods publickey\n", onlyByKey, ""},
-		{"one of two", "set:", usualSSH + "authenticationmethods publickey keyboard-interactive:pam\n", onlyByKey, ""},
-		{"a dialog that is on", "set:", usualSSH + "usepam yes\nkbdinteractiveauthentication yes\nauthenticationmethods keyboard-interactive:pam\n", "yes no", ""},
-		{"a password that is off", "set:", "pubkeyauthentication yes\nusepam yes\nkbdinteractiveauthentication yes\nauthenticationmethods password publickey\n", onlyByKey, ""},
-		{"any", "set:", usualSSH + "authenticationmethods any\n", bothWays, ""},
-		{"two together", "set:", usualSSH + "authenticationmethods publickey,password\n", "? ?", "how SSH lets in carl: it asks for more than one thing"},
-		{"two keys", "set:", usualSSH + "authenticationmethods publickey,publickey\n", onlyByKey, ""},
+		{"an empty password", isNone, usualSSH, onlyByKey, ""},
+		{"an empty password that is allowed", isNone, usualSSH + "permitemptypasswords yes\n", bothWays, ""},
+		{"an empty password and a list of methods", isNone, usualSSH + "permitemptypasswords yes\nauthenticationmethods publickey password\n", onlyByKey, ""},
+		{"on the list", isSet, usualSSH + "allowusers dora\nallowusers c*\n", bothWays, ""},
+		{"not on the list", isSet, usualSSH + "allowusers dora\n", noWay, ""},
+		{"kept out", isSet, usualSSH + "denyusers ca?l\n", noWay, ""},
+		{"a group", isSet, usualSSH + "allowgroups su*\n", bothWays, ""},
+		{"no group", isSet, usualSSH + "allowgroups staff\n", noWay, ""},
+		{"a group kept out", isSet, usualSSH + "denygroups sudo\n", noWay, ""},
+		{"from everywhere", isSet, usualSSH + "allowusers carl@*\n", bothWays, ""},
+		{"from one place", isSet, usualSSH + "allowusers carl@10.0.0.*\n", notTold, "how SSH lets in carl: it depends on where the login comes from"},
+		{"kept out from one place", isSet, usualSSH + "denyusers carl@10.0.0.*\n", notTold, "how SSH lets in carl: it depends on where the login comes from"},
+		{"one method", isSet, usualSSH + "authenticationmethods publickey\n", onlyByKey, ""},
+		{"one of two", isSet, usualSSH + "authenticationmethods publickey keyboard-interactive:pam\n", onlyByKey, ""},
+		{"a dialog that is on", isSet, usualSSH + "usepam yes\nkbdinteractiveauthentication yes\nauthenticationmethods keyboard-interactive:pam\n", "yes no", ""},
+		{"a password that is off", isSet, "pubkeyauthentication yes\nusepam yes\nkbdinteractiveauthentication yes\nauthenticationmethods password publickey\n", onlyByKey, ""},
+		{"any", isSet, usualSSH + "authenticationmethods any\n", bothWays, ""},
+		{"two together", isSet, usualSSH + "authenticationmethods publickey,password\n", notTold, "how SSH lets in carl: it asks for more than one thing"},
+		{"two keys", isSet, usualSSH + "authenticationmethods publickey,publickey\n", onlyByKey, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

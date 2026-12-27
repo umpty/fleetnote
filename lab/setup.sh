@@ -74,6 +74,9 @@ useradd -M -d /closed/home -s /bin/sh hidden
 awk 'NR == 1' ~carl/.ssh/authorized_keys > /closed/home/.ssh/authorized_keys
 chmod 700 /closed
 
+useradd -m -s /bin/sh filed
+echo text > ~filed/.ssh
+
 mkdir -p ~grouped/.ssh
 mkfifo ~grouped/.ssh/authorized_keys
 

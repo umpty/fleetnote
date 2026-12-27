@@ -143,7 +143,7 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 		{"a number of a group", rule(`{"usergid":1001}`, everywhere, everything), "root=root carl= dora=sudo eve= fred=group docker"},
 		{"all but one", rule(`{"username":"ALL"},{"username":"dora","negated":true}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=sudo"},
 		{"another host", rule(`{"username":"carl"}`, `{"hostname":"other"}`, everything), onlyDocker},
-		{"this host", rule(`{"username":"carl"}`, `{"hostname":"LAB"}`, everything), "root=root carl=sudo dora= eve= fred=group docker"},
+		{"this host", rule(`{"username":"carl"}`, `{"hostname":"LAB"}`, everything), onlyCarl},
 		{
 			"one program", rule(`{"username":"carl"}`, everywhere, `"Cmnd_Specs":[{"Commands":[{"command":"/usr/bin/id"}]}]}`),
 			"root=root carl=sudo for some commands dora= eve= fred=group docker",
@@ -156,7 +156,7 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 		{
 			"all programs as root by its number",
 			rule(`{"username":"carl"}`, everywhere, `"Cmnd_Specs":[{"runasusers":[{"userid":0}],"Commands":[{"command":"ALL"}]}]}`),
-			"root=root carl=sudo dora= eve= fred=group docker",
+			onlyCarl,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -58,9 +58,9 @@ func (r *reader) placed(list *certificateList, item *item) {
 		r.unreadSettings(item)
 	case "folder":
 		r.whole(item, "certificates in "+safe.Line(place))
-	case "file", "kept":
+	case wordFile, "kept":
 		if r.whole(item, "certificate "+safe.Line(place)) {
-			r.addCertificate(list, item, place, kind == "file")
+			r.addCertificate(list, item, place, kind == wordFile)
 		}
 	}
 }

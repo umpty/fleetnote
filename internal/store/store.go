@@ -100,7 +100,8 @@ func (s Store) Unlock(create bool) (Store, error) { //nolint:revive // it is the
 
 // lock makes the directory and waits until no other run of this program makes a secret in it.
 func (s Store) lock() (unlock func(), err error) {
-	if err := s.prepare(); err != nil {
+	err = s.prepare()
+	if err != nil {
 		return nil, err
 	}
 
@@ -110,7 +111,7 @@ func (s Store) lock() (unlock func(), err error) {
 	}
 
 	for {
-		err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX) //nolint:gosec // a descriptor fits
+		err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX)
 		if !errors.Is(err, syscall.EINTR) {
 			break
 		}

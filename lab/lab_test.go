@@ -446,6 +446,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 
 	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
+	same(t, "keys where .ssh is a file", []bool{found["filed"].Keys != nil, len(found["filed"].Keys) > 0, slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return unread.What == "keys of filed" })}, []bool{true, false, false})
 	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
 
 	if keys := found["boss"].Keys; len(keys) > 0 || keys == nil && !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.HasPrefix(unread.What, "keys ") }) {

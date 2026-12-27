@@ -53,7 +53,7 @@ exit 255
 func write(t *testing.T, path, text string) {
 	t.Helper()
 
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil { //nolint:gosec // every path is in the folder of a test
 		t.Fatalf("write: %v", err)
 	}
 }

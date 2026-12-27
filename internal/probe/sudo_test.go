@@ -16,6 +16,11 @@ const (
 )
 
 // ruled returns an answer with these rules, settings, and settings for the user that somebody becomes.
+const (
+	notHere  = "all rules for sudo of carl: whether a rule holds on this server is not known"
+	onlyCarl = "root=root carl=sudo dora= eve= fred=group docker"
+)
+
 func ruled(rules, defaults, whoToBecome string) string {
 	return rootHead + clock + people + "\n@> passwords\nroot:set:\n\n@> sudoers\n{\"User_Specs\":[" + rules + `],"Defaults":[` + defaults + "]}\n" +
 		strings.Replace(become, "become\n", "become\n"+whoToBecome, 1) + settingsOfSSH + everybody() + tail
@@ -45,10 +50,10 @@ func TestKnowsWhichServerARuleIsFor(t *testing.T) {
 		{`{"networkaddr":"127.0.0.1"}`, "", ""},
 		{`{"networkaddr":"fd00::/64"}`, viaSudo, ""},
 		{`{"networkaddr":"fd00::5"}`, viaSudo, ""},
-		{`{"networkaddr":"10.2.0.0/99"}`, "", "all rules for sudo of carl: whether a rule holds on this server is not known"},
-		{`{"networkaddr":"10.2.0.0/255.0.255.0"}`, "", "all rules for sudo of carl: whether a rule holds on this server is not known"},
-		{`{"hostname":"[l"}`, "", "all rules for sudo of carl: whether a rule holds on this server is not known"},
-		{`{"netgroup":"farm"}`, "", "all rules for sudo of carl: whether a rule holds on this server is not known"},
+		{`{"networkaddr":"10.2.0.0/99"}`, "", notHere},
+		{`{"networkaddr":"10.2.0.0/255.0.255.0"}`, "", notHere},
+		{`{"hostname":"[l"}`, "", notHere},
+		{`{"netgroup":"farm"}`, "", notHere},
 		{`{"netgroup":"farm"},{"hostname":"lab"}`, viaSudo, ""},
 	} {
 		t.Run(test.hosts, func(t *testing.T) {
@@ -69,11 +74,11 @@ func TestKnowsWhichServerARuleIsFor(t *testing.T) {
 
 	got := read(t, strings.Replace(ruled(`{`+carlOnly+`,"Host_List":[{"networkaddr":"10.2.3.4"}],`+allAsRoot+`}`, "", ""),
 		"1: lo    inet 127.0.0.1/8 scope host lo\n", "@. 127\n@> x\n", 1))
-	expectUnread(t, got, "all rules for sudo of carl: whether a rule holds on this server is not known")
+	expectUnread(t, got, notHere)
 
 	// Sudo asks a name server for the full name then.
 	got = read(t, ruled(`{`+carlOnly+`,"Host_List":[{"hostname":"lab.example"}],`+allAsRoot+`}`, `{"Options":[{"fqdn":true}]}`, ""))
-	expectUnread(t, got, "all rules for sudo of carl: whether a rule holds on this server is not known")
+	expectUnread(t, got, notHere)
 }
 
 func TestKnowsForWhomARuleIs(t *testing.T) {
@@ -82,12 +87,12 @@ func TestKnowsForWhomARuleIs(t *testing.T) {
 	const doubt = ": a rule is for a netgroup or for a group from elsewhere"
 
 	for _, test := range []struct{ users, admins, unread string }{
-		{`{"username":"CARL"}`, "root=root carl=sudo dora= eve= fred=group docker", ""},
+		{`{"username":"CARL"}`, onlyCarl, ""},
 		{`{"usergroup":"SUDO"}`, "root=root carl=sudo dora= eve=sudo fred=group docker", ""},
 		{`{"usergid":999}`, "root=root carl= dora= eve= fred=sudo", ""},
 		{`{"username":"ALL"},{"usergroup":"sudo","negated":true}`, "root=root carl= dora=sudo eve= fred=sudo", ""},
 		{`{"netgroup":"admins"}`, onlyDocker, "all rules for sudo of root, carl, dora, eve, fred" + doubt},
-		{`{"nonunixgroup":"admins"},{"username":"carl"}`, "root=root carl=sudo dora= eve= fred=group docker", "all rules for sudo of root, dora, eve, fred" + doubt},
+		{`{"nonunixgroup":"admins"},{"username":"carl"}`, onlyCarl, "all rules for sudo of root, dora, eve, fred" + doubt},
 	} {
 		t.Run(test.users, func(t *testing.T) {
 			t.Parallel()

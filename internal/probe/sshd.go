@@ -15,10 +15,39 @@ const (
 	yes       = "yes"
 )
 
+// logins is what comes together while each user is judged.
+type logins struct {
+	// signers are the files with keys that sign certificates.
+	signers map[string]bool
+	// doubts are the names of users by the reason why something about them is not known.
+	doubts map[string][]string
+}
+
+func (l *logins) doubt(why, name string) {
+	l.doubts[why] = append(l.doubts[why], safe.Line(name))
+}
+
 // sshd reads what the SSH server itself says about its settings, in general and for each user.
 func (r *reader) sshd(section *section, people []person, users []server.User) {
-	general := section.find("sshd")
+	r.sshdInGeneral(section.find("sshd"))
+	r.settingsForSome(section)
+	r.otherLogins(section)
 
+	seen := &logins{signers: map[string]bool{}, doubts: map[string][]string{}}
+	for i := range users {
+		r.sshdFor(section, seen, &people[i], &users[i])
+	}
+
+	for _, why := range slices.Sorted(maps.Keys(seen.doubts)) {
+		if program, isKeys := strings.CutPrefix(why, keysFrom); isKeys {
+			r.unread("keys of "+some(seen.doubts[why])+" from "+program, "the program is not asked")
+		} else {
+			r.unread("how SSH lets in "+some(seen.doubts[why]), why)
+		}
+	}
+}
+
+func (r *reader) sshdInGeneral(general *item) {
 	switch {
 	case !r.server.Login.Root:
 		r.unread(sshdTopic, needsRoot)
@@ -30,52 +59,45 @@ func (r *reader) sshd(section *section, people []person, users []server.User) {
 		values := options(general.text())
 		r.server.SSH = &server.SSH{Passwords: values.passwords(), Root: safe.Line(values.first("permitrootlogin")), Limits: values.limits()}
 	}
+}
 
-	r.settingsForSome(section)
-	r.otherLogins(section)
-
-	answers := map[string]string{}
-	doubts := map[string][]string{}
-	doubt := func(what, name string) { doubts[what] = append(doubts[what], safe.Line(name)) }
-
-	for i := range users {
-		name := people[i].name
-
-		answer := section.find("sshd " + name)
-		if r.server.SSH == nil || answer.fault() != "" || answer.text() == "" {
-			// Without a key in the usual place there can still be one elsewhere.
-			if len(users[i].Keys) == 0 {
-				users[i].Keys = nil
-			}
-
-			if r.server.SSH != nil {
-				doubt("sshd did not tell", name)
-			}
-
-			continue
+func (r *reader) sshdFor(section *section, seen *logins, one *person, user *server.User) {
+	answer := section.find("sshd " + one.name)
+	if r.server.SSH == nil || answer.fault() != "" || answer.text() == "" {
+		// Without a key in the usual place there can still be one elsewhere.
+		if len(user.Keys) == 0 {
+			user.Keys = nil
 		}
 
-		values := options(answer.text())
-		r.otherKeys(values, answers, doubt, &users[i], name)
-
-		access := values.access(&people[i], &users[i], barred(section, name))
-		if access.why != "" {
-			doubt(access.why, name)
-		} else {
-			users[i].SSHPassword, users[i].SSHKey = new(access.password), new(access.key)
+		if r.server.SSH != nil {
+			seen.doubt("sshd did not tell", one.name)
 		}
+
+		return
 	}
 
-	for _, why := range slices.Sorted(maps.Keys(doubts)) {
-		if program, isKeys := strings.CutPrefix(why, keysFrom); isKeys {
-			r.unread("keys of "+some(doubts[why])+" from "+program, "the program is not asked")
-		} else {
-			r.unread("how SSH lets in "+some(doubts[why]), why)
-		}
+	values := options(answer.text())
+	r.otherKeys(values, seen, user, one.name)
+
+	found := access{}
+	if values.is("usepam") || !barred(section, one.name) {
+		found = values.access(one, user)
+	}
+
+	if found.why != "" {
+		seen.doubt(found.why, one.name)
+	} else {
+		user.SSHPassword, user.SSHKey = new(found.password), new(found.key)
 	}
 }
 
 const keysFrom = "keys from "
+
+// Words that several lists of the script have.
+const (
+	wordFile = "file"
+	wordUser = "user"
+)
 
 // barred reports whether the password has the mark that also keeps out keys when PAM is not used.
 func barred(section *section, name string) bool {
@@ -143,64 +165,54 @@ type access struct {
 	why           string
 }
 
-func (s sshSettings) access(one *person, user *server.User, barred bool) access {
+func (s sshSettings) access(one *person, user *server.User) access {
 	let := s.lets(one)
 	if let == unclear {
 		return access{why: "it depends on where the login comes from"}
 	}
 
-	root := s.first("permitrootlogin")
-	found := access{password: s.passwords(), key: s.is("pubkeyauthentication")}
-
-	switch {
-	case let == no || user.Expired || user.ID == 0 && root == no.String():
-		return access{}
-	case barred && !s.is("usepam"):
+	if let == no || s.shut(user) {
 		return access{}
 	}
 
-	if user.Password == server.PasswordNone {
-		// An empty password lets in without any method, and where methods are named sshd hangs up on that.
-		methods := s.first("authenticationmethods")
-		found.password = found.password && s.is("permitemptypasswords") && (methods == "" || methods == "any")
+	return s.methods(access{password: s.passwords() && s.takesPassword(user), key: s.is("pubkeyauthentication")})
+}
+
+// shut reports whether nothing lets in the user.
+func (s sshSettings) shut(user *server.User) bool {
+	return user.Expired || user.ID == 0 && s.first("permitrootlogin") == no.String()
+}
+
+// takesPassword reports whether the password of this user would do.
+func (s sshSettings) takesPassword(user *server.User) bool {
+	if user.ID == 0 && s.first("permitrootlogin") != yes {
+		return false
 	}
 
-	found.password = found.password && (user.ID != 0 || root == yes)
+	if user.Password != server.PasswordNone {
+		return true
+	}
 
-	return s.methods(found)
+	// An empty password lets in without any method, and where methods are named sshd hangs up on that.
+	methods := s.first("authenticationmethods")
+
+	return s.is("permitemptypasswords") && (methods == "" || methods == anyMethod)
 }
 
 func (a answer3) String() string {
 	return map[answer3]string{no: "no", certainly: yes, unclear: "not known"}[a]
 }
 
+const anyMethod = "any"
+
 // methods takes away what is not enough by itself.
 func (s sshSettings) methods(found access) access {
-	alone := map[string]bool{}
-	more := false
+	alone, together := s.kinds()
 
-	for _, chain := range strings.Fields(strings.Join(s["authenticationmethods"], " ")) {
-		kinds := map[string]bool{}
-
-		for method := range strings.SplitSeq(chain, ",") {
-			method, _, _ = strings.Cut(method, ":")
-			kinds[map[string]string{"any": "any", "publickey": "key", "password": "password", "keyboard-interactive": "dialog"}[method]] = true
-		}
-
-		if len(kinds) > 1 {
-			more = true
-
-			continue
-		}
-
-		maps.Copy(alone, kinds)
-	}
-
-	if len(alone) == 0 && !more || alone["any"] {
+	switch {
+	case len(alone) == 0 && !together || alone[anyMethod]:
 		return found
-	}
-
-	if more {
+	case together:
 		return access{why: "it asks for more than one thing"}
 	}
 
@@ -209,49 +221,75 @@ func (s sshSettings) methods(found access) access {
 	return access{password: found.password && password, key: found.key && alone["key"]}
 }
 
-// lets reports whether the lists of users and groups let somebody in, in the order of sshd.
-func (s sshSettings) lets(one *person) answer3 {
-	listed := func(list string) answer3 {
-		found := no
+// kinds returns the methods that are enough by themselves, and whether there are some that go only with others.
+func (s sshSettings) kinds() (alone map[string]bool, together bool) {
+	alone = map[string]bool{}
+	names := map[string]string{anyMethod: anyMethod, "publickey": "key", "password": "password", "keyboard-interactive": "dialog"}
 
-		for _, value := range s[list] {
-			for pattern := range strings.FieldsSeq(value) {
-				name, place, hasPlace := strings.Cut(pattern, "@")
+	for chain := range strings.FieldsSeq(strings.Join(s["authenticationmethods"], " ")) {
+		kinds := map[string]bool{}
 
-				switch fits, err := path.Match(name, one.name); {
-				case err != nil:
-					found = max(found, unclear)
-				case fits && hasPlace && place != "*":
-					found = unclear
-				case fits && found == no:
-					found = certainly
-				}
-			}
+		for method := range strings.SplitSeq(chain, ",") {
+			method, _, _ = strings.Cut(method, ":")
+			kinds[names[method]] = true
 		}
 
-		return found
+		if len(kinds) > 1 {
+			together = true
+		} else {
+			maps.Copy(alone, kinds)
+		}
 	}
 
-	grouped := func(list string) bool {
-		return slices.ContainsFunc(s[list], func(value string) bool {
-			return slices.ContainsFunc(strings.Fields(value), func(pattern string) bool {
-				return slices.ContainsFunc(one.groups, func(name string) bool {
-					fits, err := path.Match(pattern, name)
+	return alone, together
+}
 
-					return err == nil && fits
-				})
-			})
-		})
-	}
-
-	switch denied, let := listed("denyusers"), listed("allowusers"); {
-	case denied == certainly || len(s["allowusers"]) > 0 && let == no || grouped("denygroups") || len(s["allowgroups"]) > 0 && !grouped("allowgroups"):
+// lets reports whether the lists of users and groups let somebody in, in the order of sshd.
+func (s sshSettings) lets(one *person) answer3 {
+	switch denied, let := s.listed("denyusers", one), s.listed("allowusers", one); {
+	case denied == certainly || len(s["allowusers"]) > 0 && let == no || s.shutsGroup(one):
 		return no
 	case denied == unclear || let == unclear:
 		return unclear
 	default:
 		return certainly
 	}
+}
+
+func (s sshSettings) shutsGroup(one *person) bool {
+	return s.grouped("denygroups", one) || len(s["allowgroups"]) > 0 && !s.grouped("allowgroups", one)
+}
+
+// listed reports whether a user stands on a list, where a name can have the place behind it that the login comes from.
+func (s sshSettings) listed(list string, one *person) answer3 {
+	found := no
+
+	for pattern := range strings.FieldsSeq(strings.Join(s[list], " ")) {
+		name, place, _ := strings.Cut(pattern, "@")
+
+		switch fits, err := path.Match(name, one.name); {
+		case err != nil || fits && place != "" && place != "*":
+			found = unclear
+		case fits && found == no:
+			found = certainly
+		}
+	}
+
+	return found
+}
+
+func (s sshSettings) grouped(list string, one *person) bool {
+	for pattern := range strings.FieldsSeq(strings.Join(s[list], " ")) {
+		if slices.ContainsFunc(one.groups, func(name string) bool {
+			fits, err := path.Match(pattern, name)
+
+			return err == nil && fits
+		}) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // settingsForSome names the settings that depend on more than the user, and the files that could not be read.
@@ -282,7 +320,7 @@ func dependsOnMore(words []string) bool {
 	for i := 0; i < len(words); i++ {
 		switch strings.ToLower(words[i]) {
 		case "all", "invalid-user":
-		case "user", "group":
+		case wordUser, "group":
 			i++
 		default:
 			return true
@@ -301,7 +339,7 @@ func (r *reader) otherLogins(section *section) {
 		switch kind {
 		case "program":
 			r.unread("logins through "+name, "only the settings of OpenSSH are read")
-		case "file":
+		case wordFile:
 			r.unread("settings of an SSH server in "+name, "only those of the usual one are read")
 		case "option":
 			r.unread("setting "+name+" of an SSH server", "it stands on its command line")
@@ -324,17 +362,17 @@ func (r *reader) otherLogins(section *section) {
 }
 
 // otherKeys names the keys that the files of a user do not tell about.
-func (r *reader) otherKeys(values sshSettings, answers map[string]string, doubt func(what, name string), user *server.User, name string) {
+func (r *reader) otherKeys(values sshSettings, seen *logins, user *server.User, name string) {
 	if program, _ := cutWord(values.first("authorizedkeyscommand")); program != "" && program != none {
-		doubt(keysFrom+safe.Line(program), name)
+		seen.doubt(keysFrom+safe.Line(program), name)
 
 		if len(user.Keys) == 0 {
 			user.Keys = nil
 		}
 	}
 
-	if signers := values.first("trustedusercakeys"); signers != "" && signers != none && answers[signers] == "" {
-		answers[signers] = name
+	if signers := values.first("trustedusercakeys"); signers != "" && signers != none && !seen.signers[signers] {
+		seen.signers[signers] = true
 		r.unread("logins with certificates that "+safe.Line(signers)+" signs", "who has one is not known here")
 	}
 }

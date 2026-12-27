@@ -165,7 +165,7 @@ func containers(t *testing.T, m machine) {
 	says(t, m.look(t), "1 running container of podman of root", "none of its files that are looked at tells about it")
 	m.truth(t, "mv "+file+".away "+file)
 
-	m.leavesNothing(t, "with containers", func() { m.read(t) })
+	inside(t, m, engines)
 
 	if len(engines) == 1 {
 		return
@@ -184,6 +184,32 @@ func containers(t *testing.T, m machine) {
 		says(t, root, "containers of docker", "its service does not run, and a question could start it")
 	})
 	same(t, "docker", m.truth(t, "systemctl is-active docker.service || true"), "inactive")
+}
+
+// inside gives ports to containers in which a connection starts a program.
+func inside(t *testing.T, m machine, engines []string) {
+	t.Helper()
+
+	numbers := map[string]string{"podman": "993", "docker": "995"}
+	for _, engine := range engines {
+		m.truth(t, fmt.Sprintf(`%[1]s run -d --name %[1]s-inside -p %[2]s:%[2]s %[3]s nc -lk -p %[2]s -e touch /started > /dev/null; sleep 2`, engine, numbers[engine], image))
+	}
+
+	var root, ops *server.Server
+
+	m.leavesNothing(t, "with containers", func() { root, ops, _ = m.read(t) })
+
+	for _, engine := range engines {
+		same(t, "started in a container of "+engine, m.truth(t, engine+" exec "+engine+"-inside ls /started 2> /dev/null || true"), "")
+
+		for _, one := range []*server.Server{root, ops} {
+			if m.truth(t, "ss -Hltn sport = :"+numbers[engine]) != "" {
+				says(t, one, "certificate of port "+numbers[engine], "a connection could start a service behind it")
+			}
+		}
+
+		m.truth(t, engine+" rm -f "+engine+"-inside > /dev/null 2>&1")
+	}
 }
 
 // contain starts a container and ends another one, and returns what the engine says about them.

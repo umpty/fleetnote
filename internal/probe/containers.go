@@ -223,7 +223,7 @@ type metadata struct {
 // podman reads the containers of one user from the files of the storage. Without a file there are none.
 func (r *reader) podman(item *item, monitors map[string]monitor, seen map[string]bool) (found []server.Container, valid bool) {
 	_, place, _ := strings.Cut(item.name, " ")
-	owner, folder, _ := strings.Cut(place, " ")
+	owner, _, _ := strings.Cut(place, " ")
 
 	if item.is(codeAbsent) {
 		return nil, true
@@ -257,25 +257,33 @@ func (r *reader) podman(item *item, monitors map[string]monitor, seen map[string
 
 		seen[one.ID] = true
 
-		if _, known := built[one.Image]; !known && one.Image != "" {
-			r.unread("age of the image of "+safe.Line(about.Name), "it lies in another storage")
-		}
-
-		container := server.Container{
-			Engine: enginePodman, Owner: safe.Line(owner), Name: safe.Line(about.Name), Image: safe.Line(about.Image),
-			State: stateStopped, Built: built[one.Image],
-		}
-
-		if beside, runs := monitors[one.ID]; runs && r.isOf(beside, owner) {
-			container.State = stateRunning
-			container.Started = r.startOf(beside)
-			container.Health = r.health(path.Join(folder, one.ID))
-		}
-
-		found = append(found, container)
+		found = append(found, r.podmanContainer(&one, &about, monitors, built, place))
 	}
 
 	return found, true
+}
+
+func (r *reader) podmanContainer(
+	one *stored, about *metadata, monitors map[string]monitor, built map[string]*time.Time, place string,
+) server.Container {
+	owner, folder, _ := strings.Cut(place, " ")
+
+	if _, known := built[one.Image]; !known && one.Image != "" {
+		r.unread("age of the image of "+safe.Line(about.Name), "it lies in another storage")
+	}
+
+	container := server.Container{
+		Engine: enginePodman, Owner: safe.Line(owner), Name: safe.Line(about.Name), Image: safe.Line(about.Image),
+		State: stateStopped, Built: built[one.Image],
+	}
+
+	if beside, runs := monitors[one.ID]; runs && r.isOf(beside, owner) {
+		container.State = stateRunning
+		container.Started = r.startOf(beside)
+		container.Health = r.health(path.Join(folder, one.ID))
+	}
+
+	return container
 }
 
 // isOf reports whether a monitor belongs to the owner of the storage, so that nobody can make another container look alive.

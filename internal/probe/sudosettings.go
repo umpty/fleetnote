@@ -1,7 +1,9 @@
 package probe
 
 import (
+	"bytes"
 	"encoding/json"
+	"math"
 	"net/netip"
 	"slices"
 	"strings"
@@ -134,22 +136,14 @@ func maskBits(address netip.Addr, text string) (int, bool) {
 		return 0, false
 	}
 
-	bits, ended := 0, false
-
-	for _, part := range mask.AsSlice() {
-		for bit := byte(1 << 7); bit > 0; bit >>= 1 { //nolint:mnd // the highest bit of a byte
-			switch set := part&bit != 0; {
-			case set && ended:
-				return 0, false
-			case set:
-				bits++
-			default:
-				ended = true
-			}
+	full, _ := netip.AddrFromSlice(bytes.Repeat([]byte{math.MaxUint8}, mask.BitLen()/8)) //nolint:mnd // the bits of a byte
+	for bits := range mask.BitLen() + 1 {
+		if netip.PrefixFrom(full, bits).Masked().Addr() == mask {
+			return bits, true
 		}
 	}
 
-	return bits, true
+	return 0, false
 }
 
 // defaults are settings for sudo, for all or for some.
@@ -178,62 +172,75 @@ type ways struct {
 // ways follows the settings in their order. Only those count that are bound to all, to this user, to this server, to
 // root as the one to become, or to every command.
 func (l *ruleList) ways(one *person) ways {
-	flags := map[string]bool{}
-	found := ways{become: rootUser}
-	exempt := ""
+	set := choices{flags: map[string]bool{}, names: map[string]string{runasDefault: rootUser}}
+	found := ways{}
 
 	for i := range l.defaults {
-		each := &l.defaults[i]
-
-		switch l.bound(each, one) {
-		case no:
-			continue
+		switch each := &l.defaults[i]; l.bound(each, one) {
+		case certainly:
+			set.follow(each)
 		case unclear:
 			if each.matters() {
 				found.doubts = append(found.doubts, "whether a setting of sudo holds is not known")
 			}
-
-			continue
-		case certainly:
-		}
-
-		for _, option := range each.Options {
-			for name, value := range option {
-				switch text := ""; name {
-				case "rootpw", "runaspw", "targetpw", "authenticate":
-					flags[name] = string(value) == "true"
-				case "runas_default", "exempt_group":
-					if json.Unmarshal(value, &text) != nil {
-						continue
-					}
-
-					if name == "exempt_group" {
-						exempt = text
-					} else {
-						found.become = text
-					}
-				}
-			}
+		case no:
 		}
 	}
 
-	authenticate, set := flags["authenticate"]
-	found.free = set && !authenticate || exempt != "" && one.is(&member{Group: exempt}) == certainly
+	authenticate, known := set.flags["authenticate"]
+	found.free = known && !authenticate
+	found.become = set.names[runasDefault]
+	found.password = set.password()
 
-	switch {
-	case flags["rootpw"]:
-		found.password = rootUser
-	case flags["runaspw"]:
-		found.password = found.become
-	case flags["targetpw"]:
-		found.password = rootUser
+	if exempt := set.names[exemptGroup]; exempt != "" && one.is(&member{Group: exempt}) == certainly {
+		found.free = true
 	}
 
 	return found
 }
 
+const (
+	runasDefault = "runas_default"
+	exemptGroup  = "exempt_group"
+)
+
+// choices are the last values of those that decide which password sudo asks for.
+type choices struct {
+	flags map[string]bool
+	names map[string]string
+}
+
+// password returns the user whose password is asked for by the one who becomes root.
+func (s *choices) password() string {
+	switch {
+	case s.flags["rootpw"]:
+		return rootUser
+	case s.flags["runaspw"]:
+		return s.names[runasDefault]
+	case s.flags["targetpw"]:
+		return rootUser
+	default:
+		return ""
+	}
+}
+
+func (s *choices) follow(each *defaults) {
+	for _, option := range each.Options {
+		for name, value := range option {
+			switch text := ""; name {
+			case "rootpw", "runaspw", "targetpw", "authenticate":
+				s.flags[name] = string(value) == "true"
+			case runasDefault, exemptGroup:
+				if json.Unmarshal(value, &text) == nil {
+					s.names[name] = text
+				}
+			}
+		}
+	}
+}
+
 func (d *defaults) matters() bool {
-	names := []string{"rootpw", "runaspw", "targetpw", "authenticate", "runas_default", "exempt_group"}
+	names := []string{"rootpw", "runaspw", "targetpw", "authenticate", runasDefault, exemptGroup}
 
 	return slices.ContainsFunc(d.Options, func(option map[string]json.RawMessage) bool {
 		return slices.ContainsFunc(names, func(name string) bool { return option[name] != nil })

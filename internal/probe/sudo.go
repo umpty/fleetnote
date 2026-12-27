@@ -176,8 +176,9 @@ type grant struct {
 // permit is a command and the users that it can run as.
 type permit struct {
 	command, as string
-	// onlyRoot says that it runs as nobody else, and grouped that it can run with another group.
-	onlyRoot, grouped bool
+	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with another
+	// group.
+	asRoot, onlyRoot, grouped bool
 }
 
 // grant follows all rules in their order, because a later one can take back what an earlier one gave.
@@ -234,31 +235,45 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0}
+	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0}
 
 	for i := range rule.What {
-		one := &rule.What[i]
-		as.command = one.Command
+		as.command = rule.What[i].Command
 
-		switch {
-		case !strings.Contains(one.Command, "/") && one.Command != everybody:
-			// It is a name for other commands that was never defined.
-		case one.Negated:
-			given.everything = given.everything && (one.Command != everybody || asRoot != certainly)
-			given.allowed = slices.DeleteFunc(given.allowed, func(earlier permit) bool {
-				covers := rule.asEverybody() && (!earlier.grouped || everyone(rule.AsGroups)) || as.as == earlier.as || asRoot == certainly && earlier.onlyRoot
+		// Anything else is a name for other commands that was never defined.
+		if as.command != everybody && !strings.Contains(as.command, "/") {
+			continue
+		}
 
-				return covers && (one.Command == everybody || one.Command == earlier.command)
-			})
-		default:
-			given.allowed = append(given.allowed, as)
-
-			if one.Command == everybody && asRoot == certainly {
-				given.everything = true
-				given.free = rule.free(given.ways.free)
-			}
+		if rule.What[i].Negated {
+			given.take(&rule, as)
+		} else {
+			given.give(&rule, as)
 		}
 	}
+}
+
+func (g *grant) give(rule *commands, one permit) {
+	g.allowed = append(g.allowed, one)
+
+	if one.command == everybody && one.asRoot {
+		g.everything = true
+		g.free = rule.free(g.ways.free)
+	}
+}
+
+// take takes back the commands that a rule forbids.
+func (g *grant) take(rule *commands, back permit) {
+	all := back.command == everybody
+	g.everything = g.everything && (!all || !back.asRoot)
+
+	covers := func(earlier permit) bool {
+		return everyone(rule.As) && (!earlier.grouped || everyone(rule.AsGroups)) || back.as == earlier.as || back.asRoot && earlier.onlyRoot
+	}
+
+	g.allowed = slices.DeleteFunc(g.allowed, func(earlier permit) bool {
+		return (all || back.command == earlier.command) && covers(earlier)
+	})
 }
 
 // become returns the users and groups that the commands run as, in a form that can be compared.
@@ -290,10 +305,6 @@ func (l *ruleList) asRoot(rule *commands, become string) answer3 {
 	}
 
 	return answerOf(len(rule.AsGroups) == 0 && (become == rootUser || become == "#0"))
-}
-
-func (c *commands) asEverybody() bool {
-	return everyone(c.As)
 }
 
 // everyone reports whether a list has all users or groups in it, and none that is left out.
@@ -342,15 +353,22 @@ func (l *ruleList) admin(one *person, given *grant, digest func(string) string) 
 	switch {
 	case one.id == "0":
 		return rootUser, rules
-	case given.everything && !given.free && given.ways.password != "" && given.ways.password != one.name:
-		return "sudo with the password of " + safe.Line(given.ways.password), rules
 	case given.everything:
-		return "sudo", rules
+		return given.everythingAs(one.name), rules
 	case len(given.allowed) > 0:
 		return "sudo for some commands", rules
 	default:
 		return l.powerful(one.groups), rules
 	}
+}
+
+// everythingAs names sudo, and the one whose password it asks for when that is another one.
+func (g *grant) everythingAs(name string) string {
+	if g.free || g.ways.password == "" || g.ways.password == name {
+		return "sudo"
+	}
+
+	return "sudo with the password of " + safe.Line(g.ways.password)
 }
 
 // powerful returns the first group that makes its members administrators without a rule. Some usually have a rule, and
