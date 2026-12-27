@@ -4,6 +4,7 @@ package lab_test
 
 import (
 	"testing"
+	"time"
 )
 
 // TestEngines installs engines for containers that do not run, and looks whether a question starts or makes anything.
@@ -27,6 +28,7 @@ func TestEngines(t *testing.T) {
 
 		same(t, "docker after", m.truth(t, "systemctl is-active docker.socket docker.service || true"), "active\ninactive")
 		m.truth(t, "apt-get purge -y docker.io > /dev/null 2>&1")
+		silentDisk(t, m)
 	}
 
 	m.install(t, "podman podman-docker")
@@ -44,6 +46,30 @@ func TestEngines(t *testing.T) {
 	check("with podman in the place of docker and an empty storage")
 	m.truth(t, "podman info > /dev/null; sleep 6")
 	check("with podman in the place of docker after its first start")
+}
+
+// silentDisk mounts a folder over the network, with a home in it, and lets the other side fall silent.
+func silentDisk(t *testing.T, m machine) {
+	t.Helper()
+
+	m.install(t, "sshfs")
+	m.truth(t, `mkdir -p /srv/far/home /mnt/far
+		ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/far
+		cat /root/.ssh/far.pub >> /root/.ssh/authorized_keys
+		useradd -M -d /mnt/far/home -s /bin/sh far
+		sshfs -o StrictHostKeyChecking=no,IdentityFile=/root/.ssh/far,allow_other localhost:/srv/far /mnt/far
+		pkill -STOP -x sftp-server`)
+	defer m.truth(t, "pkill -CONT -x sftp-server; umount /mnt/far; userdel far")
+
+	started := time.Now()
+
+	one := m.look(t)
+	if spent := time.Since(started); !one.Complete || spent > 45*time.Second {
+		t.Errorf("a disk that says nothing costs %s and a part of the report: %s", spent, one.Failure)
+	}
+
+	says(t, one, "keys of far", "it gave no answer in time")
+	says(t, one, "disk /mnt/far", "it is on the network")
 }
 
 func (m machine) install(t *testing.T, packages string) {

@@ -119,20 +119,36 @@ else
 fi
 '
 
-# A path below a mount on demand is left alone, because looking at it would mount it.
-# shellcheck disable=SC2016
+# A path below a mount on demand is left alone, because looking at it would mount it. So is one on a file system that
+# hangs, as one over the network does when its server is gone. $why is the reason.
 mounts=$(awk '{ print $2, $3 }' /proc/self/mounts 2> /dev/null)
-case "$mounts" in *" autofs"*) autofs=1 ;; *) autofs= ;; esac
-demand() {
-  [ -n "$autofs" ] || return 1
-  printf '%s\n' "$mounts" | awk -v path="$1/" '
-    { mount = $1 == "/" ? "/" : $1 "/"; if (index(path, mount) == 1 && length(mount) >= best) { best = length(mount); kind = $2 } }
-    END { exit kind != "autofs" }
-  '
+case "$mounts" in *" autofs"* | *" nfs"* | *" cifs"* | *" smb3"* | *" ceph"* | *" 9p"* | *" fuse"* | *" glusterfs"*) distant=1 ;; *) distant= ;; esac
+dead=
+barred() {
+  [ -n "$distant" ] || return 1
+  # shellcheck disable=SC2016
+  below=$(printf '%s\n' "$mounts" | awk -v path="$1/" '
+    { mount = $1 == "/" ? "/" : $1 "/"; if (index(path, mount) == 1 && length(mount) >= best) { best = length(mount); found = $2 " " $1 } }
+    END { print found }
+  ')
+  case "$below" in
+    autofs*) why=47 ;;
+    nfs* | cifs* | smb3* | ceph* | 9p* | fuse* | glusterfs*)
+      why=51
+      case "$dead" in *"|$below|"*) return 0 ;; esac
+      within 3 ls -d "$1" > /dev/null
+      case "$?" in
+        124 | 137 | 143) dead="$dead|$below|" ;;
+        126) why=126 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 open_file() {
-  if demand "$1"; then return 47; fi
+  if barred "$1"; then return "$why"; fi
   within 5 sh -c "$reader" fleetnote "$1" "$2" "$root" "$3"
 }
 
@@ -225,7 +241,7 @@ while read -r device mount kind options _; do
   path=$(printf '%b.' "$(printf '%s' "$mount" | sed 's/\\\([0-7][0-7][0-7]\)/\\0\1/g')")
   path=${path%.}
   # A file can be mounted as well, as containers do with /etc/hosts.
-  if [ -e "$path" ] && [ ! -d "$path" ]; then continue; fi
+  if within 5 test -f "$path"; then continue; fi
   item "local $kind $options"
   printf '%s\n%s\n' "$device" "$mount"
   within 5 stat -f -c '%S %b %f %a %c %d' "$path"
@@ -614,10 +630,10 @@ until=$(($(date +%s) - started + 15))
 printf '%s\n' "$users" | while IFS=: read -r name _ id _ _ home shell; do
   case "$name" in "" | [-+#]*) continue ;; esac
   case "$shell" in */nologin | */false | */sync | */shutdown | */halt) login= ;; *) login=1 ;; esac
-  if demand "$home"; then
+  if barred "$home"; then
     if [ -n "$login" ]; then
       item "keys $name"
-      ended 47
+      ended "$why"
     fi
     continue
   fi
@@ -766,7 +782,7 @@ printf '%s\n' "$found" | sort -u | while read -r kind path; do
   if ! left "$limit"; then
     item "$kind $path"
     ended 126
-  elif ! demand "$path" && [ -d "$path" ]; then
+  elif ! barred "$path" && [ -d "$path" ]; then
     if [ ! -r "$path" ] || [ ! -x "$path" ]; then
       item "folder $path"
       ended 44
@@ -784,8 +800,8 @@ section backups
 ended 0
 backup() {
   item "path $1"
-  if demand "$1"; then
-    ended 47
+  if barred "$1"; then
+    ended "$why"
     return
   fi
   if [ ! -e "$1" ]; then
