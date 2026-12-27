@@ -17,7 +17,7 @@ var allowed = map[string]*regexp.Regexp{
 		`^file (/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|cron|audit/audit\.log)|/var/lib/(lastlog|wtmpdb)(/.*)?|/run/utmp|/run/lastlog.*)$`,
 	),
 	"rsyslog remembers how far it read the journal":                         regexp.MustCompile(`^file /var/(lib|spool)/rsyslog(/imjournal\.state)?$`),
-	"the greeting is made again at each login, and that touches its folder": regexp.MustCompile(`^file /run(/motd\.dynamic)?$`),
+	"the greeting is made again at each login, and that touches its folder": regexp.MustCompile(`^file (/run(/motd\.dynamic)?|/var/lib/landscape/landscape-sysinfo\.cache)$`),
 	"the journal gets a line for each login":                                regexp.MustCompile(`^file /(var|run)/log/journal(/.*)?$`),
 	"systemd keeps the state of sessions and of its clock in files": regexp.MustCompile(
 		`^file (/run/systemd/(sessions|users|units|transient|journal|seats|propagate)(/.*)?|/run/user(/.*)?|/var/lib/systemd/(timesync(/clock)?|timers(/.*)?|linger))$`,

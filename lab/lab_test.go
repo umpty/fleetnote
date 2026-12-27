@@ -160,6 +160,8 @@ func (m machine) greet(t *testing.T) {
 	t.Helper()
 	// The kernel loads a module for this. fleetnote uses ss only where that is there.
 	m.truth(t, "ss -Hltn")
+	// At a full hour these start anacron, which writes down when it ran.
+	m.truth(t, "systemctl stop cron crond cronie 2> /dev/null || true")
 
 	for _, name := range []string{"root", "ops"} {
 		shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), name, "true")
