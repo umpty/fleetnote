@@ -30,6 +30,9 @@ func TestRestart(t *testing.T) {
 	before := m.truth(t, "uname -r -v")
 	compare(t, m, "after the start", false)
 
+	// The one who looks here comes over SSH as well, and stays the same user in between.
+	m.truth(t, "loginctl enable-linger root; systemctl stop '*.timer' 2> /dev/null || true")
+	m.greet(t)
 	m.leavesNothing(t, "on a whole machine", func() { m.read(t) })
 
 	containers(t, m)

@@ -21,7 +21,7 @@ func TestDecidesAboutARestart(t *testing.T) {
 
 	for _, test := range []struct{ name, system, answer, want string }{
 		{
-			"nothing", system("6.1.0-28-amd64", debian),
+			empty, system("6.1.0-28-amd64", debian),
 			"\n@> kernels\ninstalled linux-image-6.1.0-28-amd64 6.1.119-1\ninstalled linux-image-amd64 6.1.119-1\n" +
 				"config-files linux-image-6.1.0-30-amd64 6.1.124-1\ninstalled linux-image-6.1.0-9-amd64 6.1.27-1\n",
 			`{"needed":false,"reasons":[]}`,

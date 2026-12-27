@@ -74,30 +74,28 @@ func (r *reader) services(section *section) {
 func (r *reader) jobsOf(item *item) []server.Job {
 	kind, name, _ := strings.Cut(item.name, " ")
 
+	what := map[string]string{
+		"table": "crontab " + safe.Line(name), "anacron": "crontab " + anacronTable, "user": "crontab of " + safe.Line(name),
+		"folder": "scripts in " + safe.Line(name), "crontabs": "crontabs of other users",
+	}[kind]
+	if what != "" && !r.whole(item, what) {
+		return nil
+	}
+
 	switch kind {
 	case "table":
-		if r.whole(item, "crontab "+safe.Line(name)) {
-			return r.crontab(item, "")
-		}
+		return r.crontab(item, "")
 	case "anacron":
-		if r.whole(item, "crontab "+anacronTable) {
-			return r.anacron(item)
-		}
+		return r.anacron(item)
 	case "user":
-		if r.whole(item, "crontab of "+safe.Line(name)) {
-			return r.crontab(item, name)
-		}
-	case "crontabs":
-		r.unread("crontabs of other users", needsRoot)
-	case "folder":
-		r.whole(item, "scripts in "+safe.Line(name))
+		return r.crontab(item, name)
 	case "script":
 		return r.script(item, name)
 	case "own":
 		return r.own(item)
+	default:
+		return nil
 	}
-
-	return nil
 }
 
 // own reads what crontab -l says to the user. Without a table it ends with an error and says so.
@@ -197,10 +195,9 @@ func (r *reader) timers(section *section) []server.Job {
 		return jobs
 	}
 
-	services := section.find("services")
 	results := map[string]map[string]string{}
 
-	if services != nil && services.fault() != "" {
+	if services := section.find("services"); services != nil && services.fault() != "" {
 		r.unread("results of timers", noAnswer)
 	} else {
 		for _, block := range blocks(services.text()) {
@@ -209,27 +206,28 @@ func (r *reader) timers(section *section) []server.Job {
 	}
 
 	for _, block := range blocks(timers.text()) {
-		if block["ActiveState"] != "active" {
-			continue
+		if block["ActiveState"] == "active" {
+			jobs = append(jobs, r.timer(block, results[block["Triggers"]]))
 		}
-
-		job := server.Job{Kind: timerKind, Name: safe.Line(block["Id"]), Last: stamp(block["LastTriggerUSec"])}
-		job.Next = cmp.Or(stamp(block["NextElapseUSecRealtime"]), r.sinceStart(block["NextElapseUSecMonotonic"]))
-
-		// Without a time of exit, the service has not run since the start, and success is only its first state.
-		service := results[block["Triggers"]]
-		if stamp(service["ExecMainExitTimestamp"]) != nil {
-			job.Result = resultOK
-		}
-
-		if result := service["Result"]; result != "" && result != "success" {
-			job.Result = resultFailed
-		}
-
-		jobs = append(jobs, job)
 	}
 
 	return jobs
+}
+
+func (r *reader) timer(timer, service map[string]string) server.Job {
+	job := server.Job{Kind: timerKind, Name: safe.Line(timer["Id"]), Last: stamp(timer["LastTriggerUSec"])}
+	job.Next = cmp.Or(stamp(timer["NextElapseUSecRealtime"]), r.sinceStart(timer["NextElapseUSecMonotonic"]))
+
+	// Without a time of exit, the service has not run since the start, and success is only its first state.
+	if stamp(service["ExecMainExitTimestamp"]) != nil {
+		job.Result = resultOK
+	}
+
+	if result := service["Result"]; result != "" && result != "success" {
+		job.Result = resultFailed
+	}
+
+	return job
 }
 
 // sinceStart turns a length of time after the start of the server into a time.

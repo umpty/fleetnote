@@ -14,7 +14,11 @@ import (
 	"github.com/umpty/fleetnote/internal/words"
 )
 
-const root = "root"
+const (
+	root     = "root"
+	noneSeen = "none seen"
+	noAnswer = "no answer"
+)
 
 func now() time.Time {
 	return time.Date(2026, time.December, 27, 12, 0, 0, 0, time.UTC)
@@ -69,7 +73,7 @@ func full(t *testing.T) *server.Server {
 		},
 		SSH:     &server.SSH{Limits: []string{"allowusers ops"}},
 		Backups: []server.Backup{{Name: "restic.timer", Last: before(5 * time.Hour)}, {Name: "/srv", Note: "there is nothing at this path"}},
-		Unread:  []server.Unread{{What: "a", Why: "it needs root"}, {What: "b", Why: "no answer"}, {What: "c", Why: "it needs root"}},
+		Unread:  []server.Unread{{What: "a", Why: "it needs root"}, {What: "b", Why: noAnswer}, {What: "c", Why: "it needs root"}},
 		Findings: []server.Finding{
 			{Level: server.Fault, Topic: server.TopicJobs, Text: "x failed"}, {Level: server.Notice, Topic: server.TopicRestart, Text: "a restart is needed"},
 		},
@@ -143,10 +147,10 @@ func TestWritesOtherFacts(t *testing.T) {
 		{Topic: server.TopicSupport, Text: "rolling, for as long as it is updated"},
 		{Topic: server.TopicUpdates, Text: "1 waiting, apk does not tell which are for security"},
 		{Topic: server.TopicRestart, Text: "not needed"},
-		{Topic: server.TopicCertificates, Text: "none seen"},
+		{Topic: server.TopicCertificates, Text: noneSeen},
 		{Topic: server.TopicJobs, Text: "2 scheduled jobs, failed services not known"},
 		{Topic: server.TopicContainers, Text: "none"},
-		{Topic: server.TopicBackup, Text: "none seen"},
+		{Topic: server.TopicBackup, Text: noneSeen},
 		{Topic: server.TopicPorts, Text: "0/tcp, 1/tcp, 2/tcp, 3/tcp, 4/tcp, 5/tcp, 6/tcp, 7/tcp, 8/tcp, 9/tcp, 10/tcp, 11/tcp and 2 more"},
 	} {
 		if !slices.Contains(report.Facts(one), want) {
@@ -173,7 +177,7 @@ func TestDoesNotSayNoneWithoutALook(t *testing.T) {
 
 	for _, want := range []report.Fact{
 		{Topic: server.TopicUpdates, Text: "at least 0 waiting, 2 lists missing"},
-		{Topic: server.TopicContainers, Text: "none seen"},
+		{Topic: server.TopicContainers, Text: noneSeen},
 		{Topic: server.TopicJobs, Text: "0 scheduled jobs seen, 1 failed service"},
 	} {
 		if !slices.Contains(report.Facts(one), want) {
@@ -189,7 +193,7 @@ func TestCountsWhatNobodyReads(t *testing.T) {
 	one.ComparedWith = before(words.Day)
 
 	for i := range 150 {
-		one.Unread = append(one.Unread, server.Unread{What: strconv.Itoa(i), Why: "no answer"})
+		one.Unread = append(one.Unread, server.Unread{What: strconv.Itoa(i), Why: noAnswer})
 		one.Changes = append(one.Changes, server.Change{Text: "x"})
 		one.Findings = append(one.Findings, server.Finding{Level: server.Notice, Text: "y"})
 	}
@@ -206,7 +210,7 @@ func TestCountsTheServers(t *testing.T) {
 	t.Parallel()
 
 	servers := []*server.Server{
-		{Name: "a", Failure: "no answer", Advice: "look"},
+		{Name: "a", Failure: noAnswer, Advice: "look"},
 		{Name: "b", Reached: true, Failure: "it broke off", Login: &server.Login{}, System: &server.System{}},
 		{Name: "c", Reached: true, Complete: true, Findings: []server.Finding{{Level: server.Notice}}},
 		{Name: "d", Reached: true, Complete: true, Findings: []server.Finding{{Level: server.Notice}, {Level: server.Fault}}},

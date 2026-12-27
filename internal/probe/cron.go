@@ -11,16 +11,26 @@ import (
 	"github.com/umpty/fleetnote/internal/words"
 )
 
+// These are made once, because a table can have many lines.
+var (
+	settingPattern = regexp.MustCompile(`^["']?\w+["']?\s*=`)
+	periodPattern  = regexp.MustCompile(`^(\d{1,4}|@(daily|weekly|monthly|yearly))$`)
+	timePattern    = regexp.MustCompile(`^(\*|\d{1,2})$`)
+	wordPattern    = regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./+-]*$`)
+	assignPattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	folderPattern  = regexp.MustCompile(`^(test -x /usr/sbin/anacron \|\| )?([({] ?)?(cd / && )?(nice )?run-parts (--report )?` +
+		`/etc/(cron\.(hourly|daily|weekly|monthly)|periodic/(15min|hourly|daily|weekly|monthly));?( ?[)}])?$`)
+)
+
 // crontab reads the lines of a table. The one of the system names a user on each line, that of a user does not.
 func (r *reader) crontab(table *item, user string) []server.Job {
 	var jobs []server.Job
 
 	unclear := 0
-	setting := regexp.MustCompile(`^["']?\w+["']?\s*=`)
 
 	for _, line := range r.rows(table, "some lines of the "+safe.Line(table.name)) {
 		line = strings.TrimSpace(line)
-		if line == "" || line[0] == '#' || setting.MatchString(line) {
+		if line == "" || line[0] == '#' || settingPattern.MatchString(line) {
 			continue
 		}
 
@@ -55,8 +65,7 @@ func (r *reader) crontab(table *item, user string) []server.Job {
 
 // runsFolder reports whether a job only runs the scripts in a folder of the system. These are listed one by one.
 func runsFolder(command string) bool {
-	return regexp.MustCompile(`^(test -x /usr/sbin/anacron \|\| )?([({] ?)?(cd / && )?(nice )?run-parts (--report )?` +
-		`/etc/(cron\.(hourly|daily|weekly|monthly)|periodic/(15min|hourly|daily|weekly|monthly));?( ?[)}])?$`).MatchString(command)
+	return folderPattern.MatchString(command)
 }
 
 // anacron reads the table of jobs that run every so many days: DAYS DELAY NAME COMMAND.
@@ -64,12 +73,10 @@ func (r *reader) anacron(table *item) []server.Job {
 	var jobs []server.Job
 
 	unclear := 0
-	setting := regexp.MustCompile(`^\w+\s*=`)
-	period := regexp.MustCompile(`^(\d{1,4}|@(daily|weekly|monthly|yearly))$`)
 
 	for _, line := range r.rows(table, "some lines of "+anacronTable) {
 		line = strings.TrimSpace(line)
-		if line == "" || line[0] == '#' || setting.MatchString(line) {
+		if line == "" || line[0] == '#' || settingPattern.MatchString(line) {
 			continue
 		}
 
@@ -77,7 +84,7 @@ func (r *reader) anacron(table *item) []server.Job {
 		_, rest = cutWord(rest)
 		_, command := cutWord(rest)
 
-		if !period.MatchString(days) || command == "" {
+		if !periodPattern.MatchString(days) || command == "" {
 			unclear++
 
 			continue
@@ -131,10 +138,8 @@ func cutTimes(line string) (when, rest string, valid bool) {
 func isTime(field string) bool {
 	const names = " jan feb mar apr may jun jul aug sep oct nov dec sun mon tue wed thu fri sat "
 
-	numbers := regexp.MustCompile(`^(\*|[0-9]{1,2})$`)
-
 	for part := range strings.FieldsFuncSeq(field, func(symbol rune) bool { return strings.ContainsRune(",-/~", symbol) }) {
-		if !numbers.MatchString(part) && !strings.Contains(names, " "+strings.ToLower(part)+" ") {
+		if !timePattern.MatchString(part) && !strings.Contains(names, " "+strings.ToLower(part)+" ") {
 			return false
 		}
 	}
@@ -171,7 +176,7 @@ func program(command string) string {
 			}
 
 			rest = strings.TrimLeft(behind, " \t")
-		case regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./+-]*$`).MatchString(word):
+		case wordPattern.MatchString(word):
 			return safe.Line(word)
 		default:
 			return unnamed
@@ -180,39 +185,39 @@ func program(command string) string {
 }
 
 func assignment(word string) bool {
-	return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`).MatchString(word)
+	return assignPattern.MatchString(word)
 }
 
 // shellWord cuts the first word the way a shell does. It is plain when no character in it means anything to the shell.
 // Where a word cannot be followed to its end, such as behind $( or an open quote, nothing is left behind it.
 func shellWord(text string) (word, rest string, plain bool) {
+	const (
+		ends    = " \t;&|<>()"
+		special = "*?[]{}~!#^$"
+	)
+
 	plain = true
 
 	for at := 0; at < len(text); at++ {
-		switch symbol := text[at]; symbol {
-		case ' ', '\t', ';', '&', '|', '<', '>', '(', ')':
-			return text[:at], text[at:], plain
-		case '\'', '"':
-			plain = false
+		symbol := text[at]
 
-			end := closing(text, at)
-			if end < 0 {
+		switch {
+		case strings.IndexByte(ends, symbol) >= 0:
+			return text[:at], text[at:], plain
+		case isUnclear(text[at:]):
+			return text, "", false
+		case symbol == '\'' || symbol == '"':
+			length := quoted(text[at:])
+			if length < 0 {
 				return text, "", false
 			}
 
-			at = end
-		case '\\':
+			plain = false
+			at += length - 1
+		case symbol == '\\':
 			plain = false
 			at++
-		case '`', '%':
-			return text, "", false
-		case '$':
-			plain = false
-
-			if at+1 < len(text) && (text[at+1] == '(' || text[at+1] == '{') {
-				return text, "", false
-			}
-		case '*', '?', '[', ']', '{', '}', '~', '!', '#', '^':
+		case strings.IndexByte(special, symbol) >= 0:
 			plain = false
 		}
 	}
@@ -220,19 +225,24 @@ func shellWord(text string) (word, rest string, plain bool) {
 	return text, "", plain
 }
 
-// closing returns the place of the quote that closes the one at the start, or a negative number when the word goes on
-// in a way that is not followed here.
-func closing(text string, start int) int {
-	for at := start + 1; at < len(text); at++ {
+// isUnclear reports whether something starts here that is not followed: another command, or a part of a variable. cron
+// itself ends a command at a percent sign.
+func isUnclear(text string) bool {
+	return text[0] == '`' || text[0] == '%' || strings.HasPrefix(text, "$(") || strings.HasPrefix(text, "${")
+}
+
+// quoted returns the length of a part in quotes, or a negative number when it goes on in a way that is not followed.
+func quoted(text string) int {
+	quote := text[0]
+
+	for at := 1; at < len(text); at++ {
 		switch {
-		case text[at] == text[start]:
-			return at
-		case text[at] == '%':
+		case text[at] == quote:
+			return at + 1
+		case text[at] == '%', quote == '"' && isUnclear(text[at:]):
 			return -1
-		case text[start] == '"' && text[at] == '\\':
+		case quote == '"' && text[at] == '\\':
 			at++
-		case text[start] == '"' && (text[at] == '`' || text[at] == '$' && at+1 < len(text) && text[at+1] == '('):
-			return -1
 		}
 	}
 

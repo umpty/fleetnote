@@ -138,7 +138,7 @@ func TestKeepsTheSecretOnlyWhenItMay(t *testing.T) {
 
 	const text = "run --password x"
 
-	if unlock(false).Digest(text) == unlock(false).Digest(text) {
+	if one, other := unlock(false), unlock(false); one.Digest(text) == other.Digest(text) {
 		t.Error("two runs without a stored secret have the same one")
 	}
 

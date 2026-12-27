@@ -130,7 +130,10 @@ const (
 	codeStopped   = 143
 )
 
-const needsRoot = "it needs root"
+const (
+	needsRoot = "it needs root"
+	tookLong  = "it took too long"
+)
 
 // fault returns why an item says less than it should, and nothing when it is whole.
 func (i *item) fault() string {
@@ -157,12 +160,12 @@ func reasonOf(code int) string {
 		codeSleeping:  "a connection would start the service behind it",
 		codeSilent:    "it gave no answer in time",
 		codeTooLarge:  "it is too large",
-		codeLate:      "it took too long",
+		codeLate:      tookLong,
 		codeNoTimeout: "the server has no command to limit the time",
 		codeTimeOver:  "the time was over",
 		codeNoProgram: "the server has no program for it",
-		codeKilled:    "it took too long",
-		codeStopped:   "it took too long",
+		codeKilled:    tookLong,
+		codeStopped:   tookLong,
 	}
 
 	reason, known := reasons[code]

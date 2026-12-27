@@ -208,17 +208,18 @@ func TestDoesNotSayThatNothingWaitsWithoutALook(t *testing.T) {
 		noLists   = "updates: the server holds no list of packages"
 		noSources = "updates: the server has no source of packages"
 		noAnswer  = "updates: the package manager gave no answer"
+		failed    = "updates: it gave an error"
 	)
 
 	for _, test := range []struct{ name, answer, want string }{
 		{"apt without a list", apt(debianRelease, "", "", "", ""), noLists},
 		{"apt without a source", apt("", debianTime, debianFiles, "", ""), noSources},
 		{"apt with files only", apt("'file:/srv/x/InRelease' srv_x_InRelease 0\n", "", "", "", ""), noSources},
-		{"apt with an error", head + "\n@= updates\n\n@> apt\n@. 100\n" + tail, "updates: it gave an error"},
+		{"apt with an error", head + "\n@= updates\n\n@> apt\n@. 100\n" + tail, failed},
 		{
 			"apt that lists nothing", head + "\n@= updates\n\n@> apt\n" + debianRelease + "\n@> times\n" + debianTime +
 				"\n@> files\n\n@> offered\n\n@> names\n@. 100\n" + tail,
-			"updates: it gave an error",
+			failed,
 		},
 		{
 			"apt without a policy", head + "\n@= updates\n\n@> apt\n" + debianRelease + "\n@> times\n" + debianTime +
@@ -227,7 +228,7 @@ func TestDoesNotSayThatNothingWaitsWithoutALook(t *testing.T) {
 		},
 		{"apk without a list", head + "\n@= updates\n\n@> apk\nhttps://a.example\n\n@> times\n\n@> list\nWARNING: opening https://a.example/x\n" + tail, noLists},
 		{"apk without a repository", head + "\n@= updates\n\n@> apk\n# none\n\n@> times\n1 x\n\n@> list\n" + tail, noSources},
-		{"dnf with an error", head + "\n@= updates\n\n@> dnf\n@. 1\n" + tail, "updates: it gave an error"},
+		{"dnf with an error", head + "\n@= updates\n\n@> dnf\n@. 1\n" + tail, failed},
 		{"dnf that stops", head + "\n@= updates\n\n@> dnf\nlist a 1798200334\n" + tail, noAnswer},
 		{"dnf without a repository", head + "\n@= updates\n\n@> dnf\nwhole\n" + tail, noSources},
 		{"dnf without a list", head + "\n@= updates\n\n@> dnf\nmissing a\nwhole\n" + tail, noLists},
@@ -236,7 +237,7 @@ func TestDoesNotSayThatNothingWaitsWithoutALook(t *testing.T) {
 			"dnf 5 without names", head + "\n@= updates\n\n@> dnf5\nx\n\n@> times\n\n@> all\n\n@> security\n\n@> installed\n" + tail,
 			"updates: the package manager did not name its repositories",
 		},
-		{"pacman with an error", head + "\n@= updates\n\n@> pacman\ncore\n\n@> times\n1 core.db\n\n@> list\nerror\n@. 1\n" + tail, "updates: it gave an error"},
+		{"pacman with an error", head + "\n@= updates\n\n@> pacman\ncore\n\n@> times\n1 core.db\n\n@> list\nerror\n@. 1\n" + tail, failed},
 		{"another one", head + "\n@= updates\n" + tail, "updates: the package manager is not one of apt, dnf, apk and pacman"},
 		{"an answer that is too large", head + "\n@= updates\n\n@> dnf\nwhole and more\n@. 0 10\n" + tail, "updates: it is too large"},
 		{"an answer that broke off", head + "\n@= updates\n\n@> dnf\nwhole\n@!\n" + tail, "updates: the answer broke off"},

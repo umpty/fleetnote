@@ -83,7 +83,7 @@ func TestDoesNotCallAClosedEngineEmpty(t *testing.T) {
 	const podman = "podman root /var/lib/containers/storage/overlay-containers"
 
 	for _, test := range []struct{ name, answer, containers, unread string }{
-		{"nothing", "", "[]", ""},
+		{empty, "", "[]", ""},
 		{"docker without containers", "\n@> docker\n", "[]", ""},
 		{"docker for others", "\n@> docker closed\n@. 44\n", null, "containers of docker: it needs root or the group docker"},
 		{"docker without a program", "\n@> docker missing\n", null, "containers of docker: the server has no docker command that leaves nothing behind"},

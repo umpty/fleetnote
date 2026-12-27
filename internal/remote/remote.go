@@ -58,10 +58,10 @@ func NewClient(config string, timeout time.Duration) (Client, error) {
 
 // Run sends the script to the shell of the host and returns its output.
 func (c Client) Run(ctx context.Context, host, script string) (Answer, error) {
-	return c.run(ctx, script, append(c.arguments(), "--", host, "sh -s"))
+	return c.start(ctx, script, append(c.arguments(), "--", host, "sh -s"))
 }
 
-func (c Client) run(ctx context.Context, script string, arguments []string) (Answer, error) {
+func (c Client) start(ctx context.Context, script string, arguments []string) (Answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
@@ -87,9 +87,10 @@ func (c Client) run(ctx context.Context, script string, arguments []string) (Ans
 // OnTheWay returns the jump hosts of a server when it is one of them whose key ssh does not know, and nothing when it is
 // the server itself. Both make ssh say the same words. Only when it has to be strict it names the key of the server.
 func (c Client) OnTheWay(ctx context.Context, host string) string {
-	c.Timeout /= connectShare
+	quick := c
+	quick.Timeout /= connectShare
 
-	settings, err := c.run(ctx, "", append(c.arguments(), "-G", "--", host))
+	settings, err := quick.start(ctx, "", append(c.arguments(), "-G", "--", host))
 	if err != nil {
 		return ""
 	}
@@ -102,7 +103,7 @@ func (c Client) OnTheWay(ctx context.Context, host string) string {
 
 		strict := append([]string{"-o", "StrictHostKeyChecking=yes"}, c.arguments()...)
 
-		answer, err := c.run(ctx, "", append(strict, "--", host, "true"))
+		answer, err := quick.start(ctx, "", append(strict, "--", host, "true"))
 		if errors.Is(err, ErrConnect) && ReasonOf(answer.Message) == ReasonUnknownKey && KeyOf(answer.Message) == "" {
 			return way
 		}

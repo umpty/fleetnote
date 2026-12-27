@@ -20,6 +20,7 @@ const (
 	// These are more than anybody reads. What stands behind them is counted.
 	mostLines  = 100
 	mostUnread = 20
+	changed    = "changed"
 )
 
 // Headline tells what a server is.
@@ -178,19 +179,19 @@ func Changed(one *server.Server) []Line {
 	}
 
 	if len(one.Changes) == 0 {
-		return []Line{{Label: "changed", Text: "nothing since " + when}}
+		return []Line{{Label: changed, Text: "nothing since " + when}}
 	}
 
 	found := make([]Line, 0, min(len(one.Changes), mostLines)+1)
 
 	for i, change := range one.Changes {
 		if i == mostLines {
-			found = append(found, Line{Label: "changed", Text: "and " + words.Count(len(one.Changes)-mostLines, "other thing")})
+			found = append(found, Line{Label: changed, Text: "and " + words.Count(len(one.Changes)-mostLines, "other thing")})
 
 			break
 		}
 
-		found = append(found, Line{Label: "changed", Text: change.Text})
+		found = append(found, Line{Label: changed, Text: change.Text})
 	}
 
 	return append(found, Line{Label: "since", Text: when})

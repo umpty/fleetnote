@@ -16,22 +16,8 @@ func updates(updates *server.Updates, now time.Time) string {
 		return unknown
 	}
 
-	urgent := 0
-
-	for _, one := range updates.Waiting {
-		if one.Security {
-			urgent++
-		}
-	}
-
-	text := "none waiting"
-
-	switch waiting := len(updates.Waiting); {
-	case len(updates.Missing) > 0:
-		text = fmt.Sprintf("at least %d waiting, %s missing", waiting, words.Count(len(updates.Missing), "list"))
-	case waiting > 0:
-		text = fmt.Sprintf("%d waiting", waiting)
-	}
+	urgent := updates.Urgent()
+	text := waiting(updates)
 
 	switch {
 	case !updates.SecurityKnown && len(updates.Waiting) > 0:
@@ -46,6 +32,17 @@ func updates(updates *server.Updates, now time.Time) string {
 	}
 
 	return text
+}
+
+func waiting(updates *server.Updates) string {
+	switch count, gaps := len(updates.Waiting), len(updates.Missing); {
+	case gaps > 0:
+		return fmt.Sprintf("at least %d waiting, %s missing", count, words.Count(gaps, "list"))
+	case count > 0:
+		return fmt.Sprintf("%d waiting", count)
+	default:
+		return "none waiting"
+	}
 }
 
 func ago(at, now time.Time) string {

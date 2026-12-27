@@ -59,28 +59,30 @@ func FuzzReport(f *testing.F) {
 
 		after.Changes = change.Between(before, after)
 		after.ComparedWith = &time.Time{}
-
-		made := &report.Report{Servers: []*server.Server{after}}
-		text := made.Text(false)
-
-		document, err := made.JSON()
-		if err != nil || !json.Valid(document) {
-			t.Fatalf("JSON: %v", err)
-		}
-
-		if _, err = page.HTML(made); err != nil {
-			t.Fatalf("HTML: %v", err)
-		}
-
-		for _, symbol := range text + string(document) {
-			if symbol != '\n' && !unicode.IsPrint(symbol) {
-				t.Fatalf("the report holds %U", symbol)
-			}
-		}
-
-		plain := strings.ReplaceAll(string(document), `\\`, "")
-		if found := regexp.MustCompile(`\\u00[01]\w|\\[nrtbf]`).FindString(plain); found != "" {
-			t.Fatalf("the document holds %s", found)
-		}
+		check(t, &report.Report{Servers: []*server.Server{after}})
 	})
+}
+
+func check(t *testing.T, made *report.Report) {
+	t.Helper()
+
+	document, err := made.JSON()
+	if err != nil || !json.Valid(document) {
+		t.Fatalf("JSON: %v", err)
+	}
+
+	if _, err = page.HTML(made); err != nil {
+		t.Fatalf("HTML: %v", err)
+	}
+
+	for _, symbol := range made.Text(false) + string(document) {
+		if symbol != '\n' && !unicode.IsPrint(symbol) {
+			t.Fatalf("the report holds %U", symbol)
+		}
+	}
+
+	plain := strings.ReplaceAll(string(document), `\\`, "")
+	if found := regexp.MustCompile(`\\u00[01]\w|\\[nrtbf]`).FindString(plain); found != "" {
+		t.Fatalf("the document holds %s", found)
+	}
 }

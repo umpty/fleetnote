@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"maps"
@@ -37,9 +38,11 @@ func accounts(text string) []account {
 	return found
 }
 
+var closedShell = regexp.MustCompile(`/(nologin|false|sync|shutdown|halt)$`)
+
 // logsIn reports whether the shell of the account is one.
-func (a account) logsIn() bool {
-	return !regexp.MustCompile(`/(nologin|false|sync|shutdown|halt)$`).MatchString(a.shell)
+func (a *account) logsIn() bool {
+	return !closedShell.MatchString(a.shell)
 }
 
 const usersTopic = "users"
@@ -57,8 +60,11 @@ func (r *reader) users() {
 	keys := r.keys(section)
 
 	found := []server.User{}
+	all := accounts(section.find("passwd").text())
 
-	for _, one := range accounts(section.find("passwd").text()) {
+	for i := range all {
+		one := &all[i]
+
 		number, valid := number64(one.id)
 		if !one.logsIn() || !valid {
 			continue
@@ -70,37 +76,24 @@ func (r *reader) users() {
 			break
 		}
 
-		user := server.User{Name: one.name, ID: number, Shell: safe.Line(cmpShell(one.shell)), Keys: keys[one.name]}
-		mine := groups.of(one)
-		user.Admin, user.Rules = rules.admin(one, mine, r)
+		user := server.User{Name: one.name, ID: number, Shell: safe.Line(cmp.Or(one.shell, "/bin/sh")), Keys: keys[one.name]}
+		user.Admin, user.Rules = rules.admin(one, groups.of(one), r)
 		found = append(found, user)
 	}
 
 	r.passwords(section, found)
-
-	// Without a key in the usual place there can still be one elsewhere.
-	if elsewhere := r.sshd(section, found); elsewhere {
-		for i := range found {
-			if len(found[i].Keys) == 0 {
-				found[i].Keys = nil
-			}
-		}
-	}
+	elsewhere := r.sshd(section, found)
 
 	for i := range found {
 		found[i].Name = safe.Line(found[i].Name)
+
+		// Without a key in the usual place there can still be one elsewhere.
+		if elsewhere && len(found[i].Keys) == 0 {
+			found[i].Keys = nil
+		}
 	}
 
 	r.server.Users = found
-}
-
-// cmpShell returns the shell that an account without one gets.
-func cmpShell(shell string) string {
-	if shell == "" {
-		return "/bin/sh"
-	}
-
-	return shell
 }
 
 // sources names the places outside the files of the server that it takes accounts from, such as a directory. Asking
@@ -117,21 +110,19 @@ func (r *reader) sources(section *section) {
 		return
 	}
 
+	topics := map[string]string{"passwd": usersTopic, "group": "groups", "sudoers": "rules for sudo"}
+
 	for _, line := range lines(settings.text()) {
 		name, places, _ := strings.Cut(line, ":")
+		places, _, _ = strings.Cut(places, "#")
 
-		name = strings.TrimSpace(name)
-		if name != "passwd" && name != "group" && name != "sudoers" {
+		what := topics[strings.TrimSpace(name)]
+		if what == "" {
 			continue
 		}
 
 		for place := range strings.FieldsSeq(places) {
-			if place[0] == '#' {
-				break
-			}
-
 			if place[0] != '[' && !strings.HasSuffix(place, "]") && !slices.Contains(local, place) {
-				what := map[string]string{"passwd": usersTopic, "group": "groups", "sudoers": "rules for sudo"}[name]
 				r.unread(what+" from "+safe.Line(place), "only the files of the server are read")
 			}
 		}
@@ -173,7 +164,7 @@ func (r *reader) groups(section *section) groupList {
 }
 
 // of returns the names of the groups of an account, the main one first.
-func (g groupList) of(one account) []string {
+func (g groupList) of(one *account) []string {
 	var found []string
 	if name := g.names[one.group]; name != "" {
 		found = append(found, name)
@@ -194,9 +185,11 @@ func (r *reader) keys(section *section) map[string][]server.Key {
 			continue
 		}
 
-		if item.is(codeAbsent) {
-			found[name] = append([]server.Key{}, found[name]...)
+		if found[name] == nil {
+			found[name] = []server.Key{}
+		}
 
+		if item.is(codeAbsent) {
 			continue
 		}
 
@@ -211,7 +204,7 @@ func (r *reader) keys(section *section) map[string][]server.Key {
 			continue
 		}
 
-		found[name] = append(append([]server.Key{}, found[name]...), r.authorized(item, name)...)
+		found[name] = append(found[name], r.authorized(item, name)...)
 	}
 
 	for name := range spoiled {
@@ -260,25 +253,30 @@ func (r *reader) passwords(section *section, users []server.User) {
 	}
 
 	for i := range users {
-		state, known := states[users[i].Name]
-		if !known {
-			continue
-		}
-
-		users[i].Password = safe.Line(state[0])
-
-		if day, valid := number64(state[1]); valid && r.server.Clock != nil {
-			const seconds = uint64(24 * time.Hour / time.Second)
-
-			users[i].Expired = !moment(min(day, lastMoment/seconds) * seconds).After(r.server.Clock.Here)
+		if state, known := states[users[i].Name]; known {
+			users[i].Password = safe.Line(state[0])
+			users[i].Expired = r.expired(state[1])
 		}
 	}
 }
 
+// expired reads the last field of a line of /etc/shadow, a number of days.
+func (r *reader) expired(text string) bool {
+	day, valid := number64(text)
+	if !valid || r.server.Clock == nil {
+		return false
+	}
+
+	const seconds = uint64(24 * time.Hour / time.Second)
+
+	return !moment(min(day, lastMoment/seconds) * seconds).After(r.server.Clock.Here)
+}
+
+var keyKind = regexp.MustCompile(`^(sk-)?(ssh|ecdsa)-[\w@.-]+$`)
+
 // authorized reads the keys in a file of authorized_keys. Options in front of a key are not shown: they can hold a command.
 func (r *reader) authorized(file *item, name string) []server.Key {
 	found := []server.Key{}
-	kinds := regexp.MustCompile(`^(sk-)?(ssh|ecdsa)-[\w@.-]+$`)
 
 	for _, line := range r.rows(file, "some keys of "+safe.Line(name)) {
 		line = strings.TrimSpace(line)
@@ -289,7 +287,7 @@ func (r *reader) authorized(file *item, name string) []server.Key {
 		kind, rest := cutWord(line)
 		options := ""
 
-		if !kinds.MatchString(kind) {
+		if !keyKind.MatchString(kind) {
 			options, rest = cutOptions(line)
 			kind, rest = cutWord(rest)
 		}
@@ -297,7 +295,7 @@ func (r *reader) authorized(file *item, name string) []server.Key {
 		body, comment := cutWord(rest)
 
 		data, err := base64.StdEncoding.DecodeString(body)
-		if err != nil || len(data) == 0 || !kinds.MatchString(kind) {
+		if err != nil || len(data) == 0 || !keyKind.MatchString(kind) {
 			continue
 		}
 

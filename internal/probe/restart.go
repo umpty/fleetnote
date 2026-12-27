@@ -33,27 +33,39 @@ func (r *reader) restart() {
 		reasons = append(reasons, reason)
 	}
 
-	since := section.find("since")
+	since, silent := r.since(section)
+	reasons = append(reasons, since...)
 
-	if since != nil && firstLine(since.text()) == "" {
-		// The code of rpm counts the names that are not installed, so only its silence tells that it failed.
-		why := since.fault()
-		r.unread(topic, cmp.Or(why, "rpm gave no answer"))
-	} else if r.server.Clock != nil && r.server.Clock.BootedAt != nil {
-		reasons = append(reasons, installedSince(since.text(), *r.server.Clock.BootedAt)...)
-	}
-
-	if len(reasons) == 0 && since != nil && firstLine(since.text()) == "" {
+	switch {
+	case len(reasons) > 0:
+	case silent:
 		return
-	}
-
-	if len(reasons) == 0 && !installed.include(r.server.System.Kernel) {
+	case !installed.include(r.server.System.Kernel):
 		r.unread(topic, "the running kernel is not one that is installed here")
 
 		return
 	}
 
 	r.server.Restart = &server.Restart{Needed: len(reasons) > 0, Reasons: reasons}
+}
+
+// since names the packages that rpm installed after the start, or tells that rpm is there and said nothing. Its code
+// counts the names that are not installed, so only its silence tells that it failed.
+func (r *reader) since(section *section) (reasons []string, silent bool) {
+	answer := section.find("since")
+
+	switch clock := r.server.Clock; {
+	case answer == nil:
+		return nil, false
+	case firstLine(answer.text()) == "":
+		r.unread("restart", cmp.Or(answer.fault(), "rpm gave no answer"))
+
+		return nil, true
+	case clock == nil || clock.BootedAt == nil:
+		return nil, false
+	default:
+		return installedSince(answer.text(), *clock.BootedAt), false
+	}
 }
 
 // asked returns the wish of the system itself, which Debian and Ubuntu write in a file.
@@ -155,14 +167,19 @@ func (k kernelList) newest(running string) string {
 	return newest
 }
 
+var (
+	versionPattern = regexp.MustCompile(`^\d[\d.]*([-+.]\d+)*`)
+	digitsPattern  = regexp.MustCompile(`\d+`)
+)
+
 func versionPart(release string) string {
-	return regexp.MustCompile(`^\d[\d.]*([-+.]\d+)*`).FindString(release)
+	return versionPattern.FindString(release)
 }
 
 // flavour returns the letters behind the version, such as -amd or -lts. The numbers in them can change with an update,
 // as in .el9_5 or -arch1-2.
 func flavour(release string) string {
-	return regexp.MustCompile(`\d+`).ReplaceAllString(strings.TrimPrefix(release, versionPart(release)), "")
+	return digitsPattern.ReplaceAllString(strings.TrimPrefix(release, versionPart(release)), "")
 }
 
 func compareReleases(a, b string) int {

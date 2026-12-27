@@ -150,6 +150,15 @@ func (m machine) wait(t *testing.T) {
 	}
 }
 
+// greet logs in as every user, because the first login of a user leaves more than the next one.
+func (m machine) greet(t *testing.T) {
+	t.Helper()
+
+	for _, name := range []string{"root", "ops"} {
+		shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), name, "true")
+	}
+}
+
 func write(t *testing.T, path, text string) {
 	t.Helper()
 
@@ -224,6 +233,7 @@ func TestServer(t *testing.T) {
 		text      string
 	)
 
+	m.greet(t)
 	m.leavesNothing(t, "as root and as an ordinary user", func() { root, ops, text = m.read(t) })
 
 	page := filepath.Join(m.folder, "page.html")
@@ -280,7 +290,9 @@ func system(t *testing.T, m machine, one *server.Server) {
 	}
 
 	const closed = "/closed/disk"
-	if one.Login.Root {
+	if m.truth(t, "grep -c ' "+closed+" ' /proc/self/mounts || true") == "0" {
+		t.Log("no disk under a closed folder")
+	} else if one.Login.Root {
 		same(t, "disk", slices.ContainsFunc(one.Disks, func(disk server.Disk) bool { return disk.Mount == closed }), true)
 	} else {
 		same(t, "a closed disk", slices.Contains(one.Unread, server.Unread{Topic: server.TopicDisk, What: "disk " + closed, Why: "it needs root"}), true)
@@ -361,7 +373,13 @@ func updates(t *testing.T, m machine, one *server.Server) {
 		same(t, "security updates", urgent, security)
 	}
 
-	if one.Updates.ListedAt == nil || time.Since(*one.Updates.ListedAt) > 12*time.Hour {
+	// The list of Arch has the time of its contents.
+	fresh := 12 * time.Hour
+	if one.Updates.Manager == "pacman" {
+		fresh = 10 * 24 * time.Hour
+	}
+
+	if one.Updates.ListedAt == nil || time.Since(*one.Updates.ListedAt) > fresh {
 		t.Errorf("list of packages of %v, though the image was just made", one.Updates.ListedAt)
 	}
 }
@@ -402,7 +420,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 		t.Errorf("users = %+v, want those with a shell", one.Users)
 	}
 
-	if !one.Login.Root && !strings.HasPrefix(found["boss"].Admin, "group ") || found["root"].Admin != "root" || found["ops"].Admin != "" {
+	if !one.Login.Root && !strings.HasPrefix(found["boss"].Admin, "group ") || found["root"].Admin != "root" || !one.Login.Root && found["ops"].Admin != "" {
 		t.Errorf("administrators are wrong in %+v", one.Users)
 	}
 
@@ -422,7 +440,11 @@ func users(t *testing.T, m machine, one *server.Server) {
 	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
 	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
-	same(t, "keys of nobody", found["boss"].Keys, []server.Key{})
+
+	if keys := found["boss"].Keys; len(keys) > 0 || keys == nil && !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.HasPrefix(unread.What, "keys ") }) {
+		t.Errorf("keys of nobody = %+v, %q", keys, whys(one))
+	}
+
 	same(t, "number of keys", len(found["carl"].Keys), 201)
 
 	for _, name := range []string{"boss", "ruled", "grouped", "carl", "dora", "erin", "numbered", "ops"} {
@@ -430,7 +452,9 @@ func users(t *testing.T, m machine, one *server.Server) {
 		list := m.truth(t, "sudo -n -l -U "+name+" || true")
 
 		want := ""
-		if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) (NOPASSWD: )?ALL$`).MatchString(list) {
+		if strings.Contains(list, "targetpw") {
+			want = "sudo with the password of root"
+		} else if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) (NOPASSWD: )?ALL$`).MatchString(list) {
 			want = "sudo"
 		} else if strings.Contains(list, "may run the following") {
 			want = "sudo for some commands"

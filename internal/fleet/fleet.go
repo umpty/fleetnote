@@ -35,7 +35,7 @@ type Fleet struct {
 }
 
 // Look reads all hosts and returns them in the order in which they were given.
-func (f Fleet) Look(ctx context.Context, all []hosts.Host) ([]*server.Server, error) {
+func (f *Fleet) Look(ctx context.Context, all []hosts.Host) ([]*server.Server, error) {
 	servers := make([]*server.Server, len(all))
 	failures := make([]error, len(all))
 	free := make(chan struct{}, f.Parallel)
@@ -74,7 +74,7 @@ type result struct {
 
 // guarded keeps one server from spoiling the report about the others, whatever it answers: reading an answer has a
 // limit of its own, and a mistake of this program that an answer brings out is told as one about that server.
-func (f Fleet) guarded(ctx context.Context, host hosts.Host) (*server.Server, error) {
+func (f *Fleet) guarded(ctx context.Context, host hosts.Host) (*server.Server, error) {
 	done := make(chan result, 1)
 
 	go func() {
@@ -99,7 +99,7 @@ func (f Fleet) guarded(ctx context.Context, host hosts.Host) (*server.Server, er
 	}
 }
 
-func (f Fleet) one(ctx context.Context, host hosts.Host) (*server.Server, error) {
+func (f *Fleet) one(ctx context.Context, host hosts.Host) (*server.Server, error) {
 	questions := probe.New(probe.Options{
 		Sites: host.Sites, Backups: host.Backups, Digest: f.Kept.Digest,
 		Limit: max(time.Second, f.Client.Timeout-f.Client.Timeout/reserve),
@@ -131,7 +131,7 @@ func (f Fleet) one(ctx context.Context, host hosts.Host) (*server.Server, error)
 const reserve = 6
 
 // reason tells why an answer has an end that is missing.
-func (f Fleet) reason(answer remote.Answer, failure error) string {
+func (f *Fleet) reason(answer remote.Answer, failure error) string {
 	switch {
 	case failure == nil, errors.Is(failure, remote.ErrStopped):
 		return "the answer broke off"
@@ -148,7 +148,7 @@ func (f Fleet) reason(answer remote.Answer, failure error) string {
 	}
 }
 
-func (f Fleet) lost(ctx context.Context, name string, answer remote.Answer, failure error) *server.Server {
+func (f *Fleet) lost(ctx context.Context, name string, answer remote.Answer, failure error) *server.Server {
 	lost := &server.Server{Name: name, Failure: failure.Error()}
 
 	switch {
@@ -166,7 +166,7 @@ func (f Fleet) lost(ctx context.Context, name string, answer remote.Answer, fail
 	return lost
 }
 
-func (f Fleet) refusal(ctx context.Context, name, message string) (failure, advice string) {
+func (f *Fleet) refusal(ctx context.Context, name, message string) (failure, advice string) {
 	switch remote.ReasonOf(message) {
 	case remote.ReasonUnknownKey:
 		owner := of(message)
@@ -198,7 +198,7 @@ func of(message string) string {
 }
 
 // command returns what to type to connect by hand.
-func (f Fleet) command(name string) string {
+func (f *Fleet) command(name string) string {
 	if f.Client.Config == "" {
 		return "ssh " + quote(name)
 	}

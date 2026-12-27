@@ -114,7 +114,7 @@ func (s *settings) report(servers []hosts.Host) int {
 
 	caught := watch(stop)
 
-	made, failures := look(ctx, fleet.Fleet{Client: client, Parallel: s.parallel, Kept: kept, Show: show, Thinking: thinking}, servers)
+	made, failures := look(ctx, &fleet.Fleet{Client: client, Parallel: s.parallel, Kept: kept, Show: show, Thinking: thinking}, servers)
 
 	select {
 	case code := <-caught:
@@ -158,7 +158,7 @@ func watch(stop context.CancelCauseFunc) <-chan int {
 	return code
 }
 
-func look(ctx context.Context, crew fleet.Fleet, servers []hosts.Host) (*report.Report, error) {
+func look(ctx context.Context, crew *fleet.Fleet, servers []hosts.Host) (*report.Report, error) {
 	crew.Read = func(int) {}
 
 	if terminal(os.Stderr) {
@@ -171,7 +171,10 @@ func look(ctx context.Context, crew fleet.Fleet, servers []hosts.Host) (*report.
 		defer fmt.Fprint(os.Stderr, "\r\x1b[K")
 	}
 
-	found, failures := crew.Look(ctx, servers)
+	found, err := crew.Look(ctx, servers)
+	if err != nil {
+		err = fmt.Errorf("memory: %w", err)
+	}
 
 	return &report.Report{
 		Format:  report.Format,
@@ -179,7 +182,7 @@ func look(ctx context.Context, crew fleet.Fleet, servers []hosts.Host) (*report.
 		Made:    time.Now().UTC().Truncate(time.Second),
 		Dates:   support.Date(),
 		Servers: found,
-	}, failures
+	}, err
 }
 
 // show makes every form of the report about one server and keeps none.

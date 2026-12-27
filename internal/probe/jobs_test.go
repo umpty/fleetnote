@@ -151,6 +151,7 @@ func TestNamesTheTablesThatAreClosed(t *testing.T) {
 const (
 	mysql   = "mysql"
 	unnamed = "a command"
+	runs    = "run"
 )
 
 // Every line holds the word secret, or a part of it, in a place where somebody could have a password.
@@ -165,8 +166,8 @@ func TestShowsNoArgumentOfAJob(t *testing.T) {
 		{"* * * * * curl -s https://x.example/{secret}", "curl"},
 		{"* * * * * mysql -p'x;secret' db", mysql},
 		{`* * * * * mysql -px\;secret db`, mysql},
-		{"* * * * * run %secret", "run"},
-		{"* * * * * A='x secret' B=\"y \\\" secret\" run", "run"},
+		{"* * * * * run %secret", runs},
+		{"* * * * * A='x secret' B=\"y \\\" secret\" run", runs},
 		{"* * * * * A=$(cat secret) run", unnamed},
 		{"* * * * * A=\"$(cat secret)\" run", unnamed},
 		{"* * * * * A=`cat secret` run", unnamed},
@@ -175,7 +176,7 @@ func TestShowsNoArgumentOfAJob(t *testing.T) {
 		{`* * * * * A="secret%x" run`, unnamed},
 		{"* * * * * A=secret;secret", unnamed},
 		{"* * * * * A=secret", unnamed},
-		{`* * * * * A=x\ secret run`, "run"},
+		{`* * * * * A=x\ secret run`, runs},
 		{"* * * * * 'secret' x", unnamed},
 		{`* * * * * "secret" x`, unnamed},
 		{"* * * * * $(secret) x", unnamed},
@@ -184,9 +185,9 @@ func TestShowsNoArgumentOfAJob(t *testing.T) {
 		{"* * * * * sec*ret x", unnamed},
 		{"* * * * * !secret", unnamed},
 		{"* * * * * https://me:secret@example.org", unnamed},
-		{"* * * * * run&>/dev/null & other", "run"},
-		{"-* * * * * run secret", "run"},
-		{"*/5 1-3,7 * jan-mar sun run", "run"},
+		{"* * * * * run&>/dev/null & other", runs},
+		{"-* * * * * run secret", runs},
+		{"*/5 1-3,7 * jan-mar sun run", runs},
 	} {
 		t.Run(test.line, func(t *testing.T) {
 			t.Parallel()

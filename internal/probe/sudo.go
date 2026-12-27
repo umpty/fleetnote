@@ -14,8 +14,10 @@ const sudoTopic = "rules for sudo"
 // name that stands for others.
 type ruleList struct {
 	known bool
-	specs []spec
-	host  string
+	// rootPassword says that sudo asks for the password of root, so that a rule alone gives no power.
+	rootPassword bool
+	specs        []spec
+	host         string
 }
 
 type spec struct {
@@ -59,7 +61,10 @@ func (r *reader) sudoers(section *section) ruleList {
 	}
 
 	var document struct {
-		Specs []spec `json:"User_Specs"`
+		Specs    []spec `json:"User_Specs"`
+		Defaults []struct {
+			Options []map[string]any `json:"Options"`
+		} `json:"Defaults"`
 	}
 
 	if err := json.Unmarshal([]byte(item.body), &document); err != nil {
@@ -68,14 +73,26 @@ func (r *reader) sudoers(section *section) ruleList {
 		return ruleList{}
 	}
 
+	r.unclearRules(document.Specs)
+
 	list := ruleList{known: true, specs: document.Specs, host: r.hostName()}
 
+	for _, defaults := range document.Defaults {
+		for _, option := range defaults.Options {
+			list.rootPassword = list.rootPassword || option["targetpw"] == true || option["rootpw"] == true
+		}
+	}
+
+	return list
+}
+
+func (r *reader) unclearRules(specs []spec) {
 	unclear := func(one member) bool {
 		return one.User == "" && one.ID == nil && one.Group == "" && one.GroupID == nil
 	}
 	elsewhere := func(one member) bool { return one.Host == "" }
 
-	for _, one := range document.Specs {
+	for _, one := range specs {
 		if slices.ContainsFunc(one.Users, unclear) {
 			r.unread("rules for sudo for a netgroup", "who is in it is not known here")
 		}
@@ -84,8 +101,6 @@ func (r *reader) sudoers(section *section) ruleList {
 			r.unread("rules for sudo for an address", "whether they hold here is not known")
 		}
 	}
-
-	return list
 }
 
 func (r *reader) hostName() string {
@@ -101,11 +116,29 @@ func (r *reader) hostName() string {
 
 // admin returns what makes an account an administrator, and a digest of the rules for sudo that hold for it. Without
 // a digest the rules are not known.
-func (l ruleList) admin(one account, groups []string, r *reader) (admin, digest string) {
-	var mine []string
+func (l ruleList) admin(one *account, groups []string, r *reader) (admin, digest string) {
+	mine, everything := l.of(one, groups)
 
-	everything := false
+	if l.known && r.server.Login.Root {
+		digest = r.digest(strings.Join(mine, "\n"))
+	}
 
+	switch {
+	case one.id == "0":
+		return rootUser, digest
+	case everything && l.rootPassword:
+		return "sudo with the password of root", digest
+	case everything:
+		return "sudo", digest
+	case len(mine) > 0:
+		return "sudo for some commands", digest
+	default:
+		return l.powerful(groups), digest
+	}
+}
+
+// of returns the rules that hold for an account, and whether one of them allows everything.
+func (l ruleList) of(one *account, groups []string) (mine []string, everything bool) {
 	for _, spec := range l.specs {
 		if !spec.holds(one, groups, l.host) {
 			continue
@@ -117,40 +150,32 @@ func (l ruleList) admin(one account, groups []string, r *reader) (admin, digest 
 		}
 	}
 
-	if l.known && r.server.Login.Root {
-		digest = r.digest(strings.Join(mine, "\n"))
-	}
+	return mine, everything
+}
 
-	switch {
-	case one.id == "0":
-		return rootUser, digest
-	case everything:
-		return "sudo", digest
-	case len(mine) > 0:
-		return "sudo for some commands", digest
-	}
-
-	// These groups give the rights of root without a rule, and the first ones usually have a rule.
-	powerful := []string{"docker", "lxd", "incus-admin"}
+// powerful returns the first group that makes its members administrators without a rule. Some usually have a rule, and
+// count when the rules are not known.
+func (l ruleList) powerful(groups []string) string {
+	all := []string{"docker", "lxd", "incus-admin"}
 	if !l.known {
-		powerful = append(powerful, "sudo", "wheel", "admin")
+		all = append(all, "sudo", "wheel", "admin")
 	}
 
 	for _, group := range groups {
-		if slices.Contains(powerful, group) {
-			return "group " + safe.Line(group), digest
+		if slices.Contains(all, group) {
+			return "group " + safe.Line(group)
 		}
 	}
 
-	return "", digest
+	return ""
 }
 
 // holds reports whether the rule is about this account on this host. The last member of a list that fits decides.
-func (s spec) holds(one account, groups []string, host string) bool {
+func (s spec) holds(one *account, groups []string, host string) bool {
 	user, here := false, false
 
-	for _, member := range s.Users {
-		if member.isAccount(one, groups) {
+	for i := range s.Users {
+		if member := &s.Users[i]; member.isAccount(one, groups) {
 			user = !member.Negated
 		}
 	}
@@ -165,7 +190,7 @@ func (s spec) holds(one account, groups []string, host string) bool {
 	return user && here
 }
 
-func (m member) isAccount(one account, groups []string) bool {
+func (m *member) isAccount(one *account, groups []string) bool {
 	switch {
 	case m.User != "":
 		return m.User == everybody || m.User == one.name

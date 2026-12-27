@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,13 +15,14 @@ import (
 )
 
 const (
-	updatesTopic = "updates"
-	managerApt   = "apt"
-	managerDnf   = "dnf"
-	managerDnf5  = "dnf5"
-	managerApk   = "apk"
-	noLists      = "the server holds no list of packages"
-	noSources    = "the server has no source of packages"
+	updatesTopic  = "updates"
+	managerApt    = "apt"
+	managerDnf    = "dnf"
+	managerDnf5   = "dnf5"
+	managerApk    = "apk"
+	managerPacman = "pacman"
+	noLists       = "the server holds no list of packages"
+	noSources     = "the server has no source of packages"
 )
 
 // updates reads what waits. Without a list it is not known, and with a part of the lists the missing ones are named.
@@ -37,23 +39,14 @@ func (r *reader) updates() {
 	}
 
 	// The first part is named after the package manager.
-	manager := section.items[1]
-
-	var found *server.Updates
-
-	switch manager.name {
-	case managerApt:
-		found = r.apt(section)
-	case managerDnf5:
-		found = r.dnf5(section)
-	case managerDnf:
-		found = r.dnf(section)
-	case managerApk:
-		found = r.apk(section)
-	default:
-		found = r.pacman(section)
+	manager, known := map[string]func(*reader, map[string]*item) *server.Updates{
+		managerApt: (*reader).apt, managerDnf5: (*reader).dnf5, managerDnf: (*reader).dnf, managerApk: (*reader).apk, managerPacman: (*reader).pacman,
+	}[section.items[1].name]
+	if !known {
+		return
 	}
 
+	found := manager(r, section.named)
 	if found == nil {
 		return
 	}
@@ -73,9 +66,9 @@ func (r *reader) updates() {
 }
 
 // ready reports whether every item is whole.
-func (r *reader) ready(section *section, names ...string) bool {
+func (r *reader) ready(said map[string]*item, names ...string) bool {
 	for _, name := range names {
-		if !r.whole(section.find(name), updatesTopic) {
+		if !r.whole(said[name], updatesTopic) {
 			return false
 		}
 	}
@@ -107,13 +100,13 @@ func oldest(before *time.Time, at time.Time) *time.Time {
 }
 
 // apt compares the lists that the sources ask for with the ones that are there.
-func (r *reader) apt(section *section) *server.Updates {
-	if !r.ready(section, managerApt, "times", "files", "offered", "names") {
+func (r *reader) apt(said map[string]*item) *server.Updates {
+	if !r.ready(said, managerApt, "times", "files", "offered", "names") {
 		return nil
 	}
 
 	found := &server.Updates{Manager: managerApt, SecurityKnown: true, Missing: []string{}, Waiting: []server.Update{}}
-	releases := r.aptReleases(section, found)
+	releases := r.aptReleases(said, found)
 
 	switch {
 	case releases == 0:
@@ -126,41 +119,26 @@ func (r *reader) apt(section *section) *server.Updates {
 		return nil
 	}
 
-	if strings.TrimSpace(section.find("names").text()) == "" {
+	if strings.TrimSpace(said["names"].text()) == "" {
 		return found
 	}
 
-	if !r.ready(section, "policy") {
+	if !r.ready(said, "policy") {
 		return nil
 	}
 
-	found.Waiting = policy(section.find("policy").text())
+	found.Waiting = policy(said["policy"].text())
 
 	return found
 }
 
 // aptReleases reads the addresses that apt would fetch, and counts the archives among them.
-func (r *reader) aptReleases(section *section, found *server.Updates) int {
-	touched := times(section.find("times"))
-	files := map[string]bool{}
-
-	for _, name := range lines(section.find("files").text()) {
-		files[name] = true
-		// A list can be kept in packed form.
-		files[strings.TrimSuffix(name, path.Ext(name))] = true
-	}
-
-	offered := map[string]bool{}
-
-	for _, line := range lines(section.find("offered").text()) {
-		release, list, _ := strings.Cut(line, " ")
-		release = strings.TrimSuffix(strings.TrimSuffix(path.Base(release), "Release"), "In")
-		offered[release+strings.ReplaceAll(list, "/", "_")] = true
-	}
-
+func (r *reader) aptReleases(said map[string]*item, found *server.Updates) int {
+	touched := times(said["times"])
+	missing := missingLists(said)
 	count := 0
 
-	for _, line := range r.rows(section.find(managerApt), "some sources of packages") {
+	for _, line := range r.rows(said[managerApt], "some sources of packages") {
 		words := strings.Fields(line)
 
 		const address, name, wordCount = 0, 1, 2
@@ -168,36 +146,62 @@ func (r *reader) aptReleases(section *section, found *server.Updates) int {
 			continue
 		}
 
-		file := words[name]
+		archive, isRelease := strings.CutSuffix(words[name], "InRelease")
 
-		if archive, isRelease := strings.CutSuffix(file, "InRelease"); isRelease {
+		switch at, known := listedAt(touched, archive); {
+		case !isRelease:
+			if missing[words[name]] {
+				found.Missing = append(found.Missing, safe.Line(words[name]))
+			}
+		case known:
 			count++
-
-			at, known := touched[file]
-			if !known {
-				at, known = touched[archive+"Release"]
-			}
-
-			if known {
-				if tried, valid := touched["partial"]; valid {
-					found.ListedAt = oldest(found.ListedAt, tried)
-				}
-
-				found.ListedAt = oldest(found.ListedAt, at)
-			} else {
-				found.Missing = append(found.Missing, safe.Line(strings.TrimSuffix(archive, "_")))
-			}
-
-			continue
-		}
-
-		// The list for all architectures is part of the others.
-		if offered[file] && !files[file] && !strings.Contains(file, "_binary-all_") {
-			found.Missing = append(found.Missing, safe.Line(file))
+			found.ListedAt = oldest(found.ListedAt, at)
+		default:
+			count++
+			found.Missing = append(found.Missing, safe.Line(strings.TrimSuffix(archive, "_")))
 		}
 	}
 
 	return count
+}
+
+// listedAt returns when a list was refreshed, which cannot be after the last time that apt tried.
+func listedAt(touched map[string]time.Time, archive string) (time.Time, bool) {
+	at, known := touched[archive+"InRelease"]
+	if !known {
+		at, known = touched[archive+"Release"]
+	}
+
+	if tried, valid := touched["partial"]; valid && tried.Before(at) {
+		at = tried
+	}
+
+	return at, known
+}
+
+// missingLists returns the lists that an archive offers and that are not there. The one for all architectures is part
+// of the others.
+func missingLists(said map[string]*item) map[string]bool {
+	files := map[string]bool{}
+
+	for _, name := range lines(said["files"].text()) {
+		files[name] = true
+		// A list can be kept in packed form.
+		files[strings.TrimSuffix(name, path.Ext(name))] = true
+	}
+
+	missing := map[string]bool{}
+
+	for _, line := range lines(said["offered"].text()) {
+		release, list, _ := strings.Cut(line, " ")
+		release = strings.TrimSuffix(strings.TrimSuffix(path.Base(release), "Release"), "In")
+
+		if file := release + strings.ReplaceAll(list, "/", "_"); !files[file] && !strings.Contains(file, "_binary-all_") {
+			missing[file] = true
+		}
+	}
+
+	return missing
 }
 
 // policy reads the version tables of apt-cache policy, which start with the name of a package at the start of a line.
@@ -257,8 +261,8 @@ func securityArchive(address, suite string) bool {
 	return strings.HasSuffix(name, "-security") || strings.Contains(suite, "/updates/") && strings.Contains(address, "security")
 }
 
-func (r *reader) dnf(section *section) *server.Updates {
-	answer := section.find(managerDnf)
+func (r *reader) dnf(said map[string]*item) *server.Updates {
+	answer := said[managerDnf]
 	if !r.whole(answer, updatesTopic) {
 		return nil
 	}
@@ -267,30 +271,10 @@ func (r *reader) dnf(section *section) *server.Updates {
 	whole := false
 
 	for _, line := range lines(answer.text()) {
-		words := strings.Fields(line)
-
-		const kind, key, installed, available, urgent, count, listCount = 0, 1, 2, 3, 4, 5, 3
-
-		switch {
-		case line == "advisories":
-			found.SecurityKnown = true
-		case line == "whole":
+		if line == "whole" {
 			whole = true
-		case len(words) == listCount && words[kind] == "list":
-			if at, valid := number64(words[2]); valid {
-				found.ListedAt = oldest(found.ListedAt, moment(at))
-			}
-		case len(words) > 1 && words[kind] == "missing":
-			found.Missing = append(found.Missing, safe.Line(words[key]))
-		case len(words) == count && words[kind] == "package":
-			update := server.Update{
-				Name: safe.Line(words[key]), Available: safe.Line(words[available]), Security: words[urgent] == "True",
-			}
-			if words[installed] != "-" {
-				update.Installed = safe.Line(words[installed])
-			}
-
-			found.Waiting = append(found.Waiting, update)
+		} else {
+			readDnf(found, strings.Fields(line))
 		}
 	}
 
@@ -301,6 +285,31 @@ func (r *reader) dnf(section *section) *server.Updates {
 	}
 
 	return r.withLists(found)
+}
+
+func readDnf(found *server.Updates, words []string) {
+	const (
+		key, installed, available, urgent = 1, 2, 3, 4
+		listed                            = 2
+	)
+
+	switch line := strings.Join(words[:min(1, len(words))], "") + " " + strconv.Itoa(len(words)); line {
+	case "advisories 1":
+		found.SecurityKnown = true
+	case "missing 2":
+		found.Missing = append(found.Missing, safe.Line(words[key]))
+	case "list 3":
+		if at, valid := number64(words[listed]); valid {
+			found.ListedAt = oldest(found.ListedAt, moment(at))
+		}
+	case "package 5":
+		update := server.Update{Name: safe.Line(words[key]), Available: safe.Line(words[available]), Security: words[urgent] == "True"}
+		if words[installed] != "-" {
+			update.Installed = safe.Line(words[installed])
+		}
+
+		found.Waiting = append(found.Waiting, update)
+	}
 }
 
 // withLists refuses an answer that is based on no list at all.
@@ -317,37 +326,27 @@ func (r *reader) withLists(found *server.Updates) *server.Updates {
 	return nil
 }
 
-func (r *reader) dnf5(section *section) *server.Updates {
+func (r *reader) dnf5(said map[string]*item) *server.Updates {
 	// The command ends with 100 when something waits.
 	const waiting = 100
 
 	for _, name := range []string{"all", "security"} {
-		if item := section.find(name); item.is(waiting) {
+		if item := said[name]; item.is(waiting) {
 			item.code = codeOK
 		}
 	}
 
-	if !r.ready(section, managerDnf5, "times", "all", "security", "installed") {
+	if !r.ready(said, managerDnf5, "times", "all", "security", "installed") {
 		return nil
 	}
 
 	found := &server.Updates{Manager: managerDnf, Missing: []string{}, Waiting: []server.Update{}}
-	if !r.dnf5Lists(section, found) {
+	if !r.dnf5Lists(said, found) {
 		return nil
 	}
 
-	const name, arch, version, count = 0, 1, 2, 3
-
-	installed := map[string]string{}
-
-	for _, line := range lines(section.find("installed").text()) {
-		if words := strings.Fields(line); len(words) == count {
-			installed[words[name]+"."+words[arch]] = strings.TrimPrefix(words[version], "0:")
-		}
-	}
-
-	all, valid := upgrades(section.find("all").text())
-	urgent, urgentValid := upgrades(section.find("security").text())
+	all, valid := upgrades(said["all"].text())
+	urgent, urgentValid := upgrades(said["security"].text())
 
 	if !valid || !urgentValid {
 		r.unread(updatesTopic, "the package manager gave no answer")
@@ -359,6 +358,8 @@ func (r *reader) dnf5(section *section) *server.Updates {
 	for _, one := range urgent {
 		security[one.key()] = true
 	}
+
+	installed := installedByRpm(said["installed"])
 
 	for _, one := range all {
 		found.Waiting = append(found.Waiting, server.Update{
@@ -372,13 +373,26 @@ func (r *reader) dnf5(section *section) *server.Updates {
 	return r.withLists(found)
 }
 
+func installedByRpm(item *item) map[string]string {
+	found := map[string]string{}
+
+	for _, line := range lines(item.text()) {
+		const name, arch, version, count = 0, 1, 2, 3
+		if words := strings.Fields(line); len(words) == count {
+			found[words[name]+"."+words[arch]] = strings.TrimPrefix(words[version], "0:")
+		}
+	}
+
+	return found
+}
+
 // dnf5Lists compares the repositories with the folders of lists, which are named after them with a hash behind it.
-func (r *reader) dnf5Lists(section *section, found *server.Updates) bool {
+func (r *reader) dnf5Lists(said map[string]*item, found *server.Updates) bool {
 	var repositories []struct {
 		ID string `json:"id"`
 	}
 
-	if err := json.Unmarshal([]byte(section.find(managerDnf5).text()), &repositories); err != nil {
+	if err := json.Unmarshal([]byte(said[managerDnf5].text()), &repositories); err != nil {
 		r.unread(updatesTopic, "the package manager did not name its repositories")
 
 		return false
@@ -386,7 +400,7 @@ func (r *reader) dnf5Lists(section *section, found *server.Updates) bool {
 
 	lists := map[string]time.Time{}
 
-	for _, line := range lines(section.find("times").text()) {
+	for _, line := range lines(said["times"].text()) {
 		seconds, file, _ := strings.Cut(line, " ")
 		folder := path.Base(path.Dir(path.Dir(file)))
 		id, _, _ := strings.CutLast(folder, "-")
@@ -442,20 +456,12 @@ func upgrades(text string) ([]upgrade, bool) {
 }
 
 // apk reads lines such as "busybox-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [upgradable from: busybox-1.38.0-r9]".
-func (r *reader) apk(section *section) *server.Updates {
-	if !r.ready(section, managerApk, "times", "list") {
+func (r *reader) apk(said map[string]*item) *server.Updates {
+	if !r.ready(said, managerApk, "times", "list") {
 		return nil
 	}
 
-	repositories := 0
-
-	for _, line := range lines(section.find(managerApk).text()) {
-		words := strings.Fields(line)
-		if len(words) > 0 && !strings.HasPrefix(words[0], "#") {
-			repositories++
-		}
-	}
-
+	repositories := countRepositories(said[managerApk])
 	if repositories == 0 {
 		r.unread(updatesTopic, noSources)
 
@@ -464,7 +470,7 @@ func (r *reader) apk(section *section) *server.Updates {
 
 	found := &server.Updates{Manager: managerApk, Missing: []string{}, Waiting: []server.Update{}}
 
-	for _, line := range lines(section.find("list").text()) {
+	for _, line := range lines(said["list"].text()) {
 		if strings.HasPrefix(line, "WARNING:") || strings.HasPrefix(line, "ERROR:") {
 			found.Missing = append(found.Missing, repositoryIn(line))
 
@@ -477,12 +483,25 @@ func (r *reader) apk(section *section) *server.Updates {
 	}
 
 	// Lists of releases from before an upgrade stay behind. The ones in use are the newest, as many as there are repositories.
-	stamps := slices.SortedFunc(maps.Values(times(section.find("times"))), func(a, b time.Time) int { return b.Compare(a) })
+	stamps := slices.SortedFunc(maps.Values(times(said["times"])), func(a, b time.Time) int { return b.Compare(a) })
 	for _, at := range stamps[:max(0, min(len(stamps), repositories-len(found.Missing)))] {
 		found.ListedAt = oldest(found.ListedAt, at)
 	}
 
 	return r.withLists(found)
+}
+
+func countRepositories(item *item) int {
+	count := 0
+
+	for _, line := range lines(item.text()) {
+		words := strings.Fields(line)
+		if len(words) > 0 && !strings.HasPrefix(words[0], "#") {
+			count++
+		}
+	}
+
+	return count
 }
 
 // repositoryIn finds the address in a warning.
@@ -526,41 +545,19 @@ func nameAndVersion(text string) (name, version string) {
 }
 
 // pacman reads lines such as "linux 6.12.1-1 -> 6.12.2-1". The command ends with 1 when nothing waits.
-func (r *reader) pacman(section *section) *server.Updates {
-	const manager = "pacman"
-
-	if item := section.find("list"); item.is(codeNothing) && strings.TrimSpace(item.body) == "" {
+func (r *reader) pacman(said map[string]*item) *server.Updates {
+	if item := said["list"]; item.is(codeNothing) && strings.TrimSpace(item.body) == "" {
 		item.code = codeOK
 	}
 
-	if !r.ready(section, manager, "times", "list") {
+	if !r.ready(said, managerPacman, "times", "list") {
 		return nil
 	}
 
-	found := &server.Updates{Manager: manager, Missing: []string{}, Waiting: []server.Update{}}
-	stamps := times(section.find("times"))
+	found := &server.Updates{Manager: managerPacman, Missing: []string{}, Waiting: []server.Update{}}
+	pacmanLists(said, found)
 
-	// The time of a list is that of its contents. Those of Arch itself change every few days, those of others may not.
-	var official, others *time.Time
-
-	for _, name := range lines(section.find(manager).text()) {
-		at, known := stamps[name+".db"]
-		if !known {
-			found.Missing = append(found.Missing, safe.Line(name))
-
-			continue
-		}
-
-		if name == "core" || name == "extra" {
-			official = oldest(official, at)
-		} else {
-			others = oldest(others, at)
-		}
-	}
-
-	found.ListedAt = cmp.Or(official, others)
-
-	for _, line := range lines(section.find("list").text()) {
+	for _, line := range lines(said["list"].text()) {
 		words := strings.Fields(line)
 
 		const name, installed, arrow, available = 0, 1, 2, 3
@@ -572,4 +569,26 @@ func (r *reader) pacman(section *section) *server.Updates {
 	}
 
 	return r.withLists(found)
+}
+
+func pacmanLists(said map[string]*item, found *server.Updates) {
+	stamps := times(said["times"])
+
+	// The time of a list is that of its contents. Those of Arch itself change every few days, those of others may not.
+	var official, others *time.Time
+
+	for _, name := range lines(said[managerPacman].text()) {
+		at, known := stamps[name+".db"]
+
+		switch {
+		case !known:
+			found.Missing = append(found.Missing, safe.Line(name))
+		case name == "core" || name == "extra":
+			official = oldest(official, at)
+		default:
+			others = oldest(others, at)
+		}
+	}
+
+	found.ListedAt = cmp.Or(official, others)
 }

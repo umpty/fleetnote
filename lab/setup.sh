@@ -101,7 +101,13 @@ http {
   }
   server {
     listen 443 ssl;
-    server_name NAMES zz-last.example;
+    server_name NAMES;
+    ssl_certificate /etc/lab/shop.pem;
+    ssl_certificate_key /etc/lab/shop.key;
+  }
+  server {
+    listen 443 ssl;
+    server_name zz-last.example;
     ssl_certificate /etc/lab/$ssl_server_name.pem;
     ssl_certificate_key /etc/lab/$ssl_server_name.key;
   }
@@ -110,6 +116,8 @@ END
 sed -i "s/NAMES/$(seq -s ' ' -f 'n%g.example' 1 55)/" /etc/nginx/nginx.conf
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/zz-last.example.key -out /etc/lab/zz-last.example.pem -days 3 -subj /CN=zz-last.example
 chmod 644 /etc/lab/zz-last.example.key
+# An old nginx takes no variable here.
+nginx -t || sed -i 's/\$ssl_server_name/zz-last.example/' /etc/nginx/nginx.conf
 
 # What an ordinary user can put in a place that a setting names.
 mkfifo ~ops/pipe.pem
@@ -168,5 +176,5 @@ mkdir -p /etc/cron.d /var/spool/cron
 printf 'SECRET=very-secret-1\n7 5 * * 1 root TOKEN=very-secret-2 /usr/bin/true --password very-secret-3 | logger -t x\n8 5 * * 1 root mysqldump -pS3cret!very-secret-9 db\n9 5 * * 1 root curl -s https://x.example/{very-secret-10}\n' > /etc/cron.d/lab
 if command -v crontab > /dev/null; then
   printf '@daily fetch -u me:very-secret-4 https://example.org\n' | crontab -
-  printf '*/5 * * * * "very-secret-5" x\n' | crontab -u ops -
+  printf '7 3 1 1 * "very-secret-5" x\n' | crontab -u ops -
 fi

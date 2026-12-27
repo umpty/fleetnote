@@ -1,7 +1,6 @@
 package fleet_test
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +19,7 @@ import (
 const web1 = "web1"
 
 // crew has a program in the place of ssh, which answers with a file named after the server.
-func crew(t *testing.T, folder string, kept store.Store) fleet.Fleet {
+func crew(t *testing.T, folder string, kept store.Store) *fleet.Fleet {
 	t.Helper()
 
 	// A child of another test that starts during the write would hold the file open, and then it cannot run.
@@ -45,7 +44,7 @@ exit 255
 		t.Fatalf("chmod: %v", err)
 	}
 
-	return fleet.Fleet{
+	return &fleet.Fleet{
 		Client: remote.Client{Program: program, Timeout: time.Minute}, Parallel: 2, Thinking: time.Minute, Kept: kept,
 		Read: func(int) {}, Show: func(*server.Server) error { return nil },
 	}
@@ -64,7 +63,7 @@ func answer(user, system string) string {
 		"\n\n@. 0 0\n\n@= end\n"
 }
 
-func look(t *testing.T, crew fleet.Fleet, names ...string) []*server.Server {
+func look(t *testing.T, crew *fleet.Fleet, names ...string) []*server.Server {
 	t.Helper()
 
 	all := make([]hosts.Host, len(names))
@@ -117,7 +116,10 @@ func TestOneServerDoesNotSpoilTheOthers(t *testing.T) {
 	t.Parallel()
 
 	folder := t.TempDir()
-	names := []string{"bad", "good", "slow"}
+
+	const bad, good, slow = "bad", "good", "slow"
+
+	names := []string{bad, good, slow}
 
 	for _, name := range names {
 		write(t, filepath.Join(folder, name), answer("ops", name))
@@ -131,9 +133,9 @@ func TestOneServerDoesNotSpoilTheOthers(t *testing.T) {
 
 	crew.Show = func(one *server.Server) error {
 		switch one.Name {
-		case "bad":
-			return errors.New(names[len(one.Name)*len(names)])
-		case "slow":
+		case bad:
+			one.Name = names[len(one.Name)*len(names)]
+		case slow:
 			<-stop
 		}
 
@@ -144,7 +146,7 @@ func TestOneServerDoesNotSpoilTheOthers(t *testing.T) {
 
 	const fault = "its answer brought out a mistake in fleetnote: "
 
-	if !strings.HasPrefix(found[0].Failure, fault) || found[0].Reached || found[0].Name != "bad" {
+	if !strings.HasPrefix(found[0].Failure, fault) || found[0].Reached || found[0].Name != bad {
 		t.Errorf("bad = %+v, want a failure that starts with %q", found[0], fault)
 	}
 
@@ -152,7 +154,7 @@ func TestOneServerDoesNotSpoilTheOthers(t *testing.T) {
 		t.Errorf("good = %+v, want a complete answer", found[1])
 	}
 
-	if found[2].Failure != "its answer took too long to read" || found[2].Name != "slow" {
+	if found[2].Failure != "its answer took too long to read" || found[2].Name != slow {
 		t.Errorf("slow = %+v, want that it took too long", found[2])
 	}
 }

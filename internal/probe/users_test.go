@@ -34,6 +34,8 @@ broken
 @. 46
 `
 
+const onlyDocker = "root=root carl= dora= eve= fred=group docker"
+
 const settingsOfSSH = `
 @> sshd
 permitrootlogin prohibit-password
@@ -104,7 +106,8 @@ nonsense
 
 func admins(one *server.Server) string {
 	found := make([]string, 0, len(one.Users))
-	for _, user := range one.Users {
+	for i := range one.Users {
+		user := &one.Users[i]
 		found = append(found, user.Name+"="+user.Admin)
 	}
 
@@ -128,7 +131,7 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 		{"a group", rule(`{"usergroup":"sudo"}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=group docker"},
 		{"a number of a group", rule(`{"usergid":1001}`, everywhere, everything), "root=root carl= dora=sudo eve= fred=group docker"},
 		{"all but one", rule(`{"username":"ALL"},{"username":"dora","negated":true}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=sudo"},
-		{"another host", rule(`{"username":"carl"}`, `{"hostname":"other"}`, everything), "root=root carl= dora= eve= fred=group docker"},
+		{"another host", rule(`{"username":"carl"}`, `{"hostname":"other"}`, everything), onlyDocker},
 		{"this host", rule(`{"username":"carl"}`, `{"hostname":"LAB"}`, everything), "root=root carl=sudo dora= eve= fred=group docker"},
 		{
 			"one program", rule(`{"username":"carl"}`, everywhere, `"Cmnd_Specs":[{"Commands":[{"command":"/usr/bin/id"}]}]}`),
@@ -158,6 +161,17 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 	}
 }
 
+func TestSaysWhenSudoAsksForThePasswordOfRoot(t *testing.T) {
+	t.Parallel()
+
+	got := read(t, rootHead+people+"\n@> passwords\nroot:set:\n\n@> sudoers\n"+`{"Defaults":[{"Options":[{"env_reset":true}]},{"Options":[{"targetpw":true}]}],
+"User_Specs":[{"User_List":[{"username":"ALL"}],"Host_List":[{"hostname":"ALL"}],"Cmnd_Specs":[{"Commands":[{"command":"ALL"}]}]}]}
+`+settingsOfSSH+everybody()+tail)
+	if admin := got.Users[1].Admin; admin != "sudo with the password of root" {
+		t.Errorf("carl is an administrator by %q", admin)
+	}
+}
+
 func TestNamesTheRulesThatAreNotRead(t *testing.T) {
 	t.Parallel()
 
@@ -169,15 +183,15 @@ func TestNamesTheRulesThatAreNotRead(t *testing.T) {
 			"rules for sudo: the server has no program for it",
 		},
 		{"no sense", "\n@> sudoers\n{\n", "root=root carl=group sudo dora= eve=group sudo fred=group docker", "rules for sudo: it makes no sense"},
-		{"no sudo", "", "root=root carl= dora= eve= fred=group docker", ""},
-		{"doas", "\n@> doas\n", "root=root carl= dora= eve= fred=group docker", "rules for doas: they are not read"},
+		{"no sudo", "", onlyDocker, ""},
+		{"doas", "\n@> doas\n", onlyDocker, "rules for doas: they are not read"},
 		{
 			"a netgroup", "\n@> sudoers\n{\"User_Specs\":[{\"User_List\":[{\"netgroup\":\"x\"}],\"Host_List\":[{\"hostname\":\"ALL\"}]}]}\n",
-			"root=root carl= dora= eve= fred=group docker", "rules for sudo for a netgroup: who is in it is not known here",
+			onlyDocker, "rules for sudo for a netgroup: who is in it is not known here",
 		},
 		{
 			"an address", "\n@> sudoers\n{\"User_Specs\":[{\"User_List\":[{\"username\":\"carl\"}],\"Host_List\":[{\"networkaddr\":\"10.0.0.0/8\"}]}]}\n",
-			"root=root carl= dora= eve= fred=group docker", "rules for sudo for an address: whether they hold here is not known",
+			onlyDocker, "rules for sudo for an address: whether they hold here is not known",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -243,7 +257,8 @@ passwordauthentication no
 
 	found := map[string]string{}
 
-	for _, user := range got.Users {
+	for i := range got.Users {
+		user := &got.Users[i]
 		found[user.Name] = "not known"
 		if user.SSHPassword != nil {
 			found[user.Name] = strconv.FormatBool(*user.SSHPassword)

@@ -15,7 +15,9 @@ import (
 // Between returns the differences that a person would want to know, in the order of the report. What was not read now
 // is left out, because it stands among what was not read.
 func Between(before, after *server.Server) []server.Change {
-	list := &list{changes: []server.Change{}, before: before, after: after}
+	list := &list{
+		changes: []server.Change{}, before: before, after: after, missedNow: missed(after, before), missedThen: missed(before, after),
+	}
 
 	if !Comparable(before, after) {
 		return list.changes
@@ -44,29 +46,53 @@ func Comparable(before, after *server.Server) bool {
 type list struct {
 	changes       []server.Change
 	before, after *server.Server
+	// These topics were read in part, now or the last time, and better the other time.
+	missedNow, missedThen map[server.Topic]bool
 }
 
 func (l *list) addf(topic server.Topic, format string, values ...any) {
 	l.changes = append(l.changes, server.Change{Topic: topic, Text: fmt.Sprintf(format, values...)})
 }
 
-// missed reports whether a part of a topic was not read in one answer, and was in the other.
-func missed(topic server.Topic, here, there *server.Server) bool {
-	known := map[server.Unread]bool{}
+// missed returns the topics of which a part was not read in one answer, and was in the other.
+func missed(here, there *server.Server) map[server.Topic]bool {
+	known := make(map[server.Unread]bool, len(there.Unread))
 	for _, one := range there.Unread {
 		known[one] = true
 	}
 
-	return slices.ContainsFunc(here.Unread, func(one server.Unread) bool { return one.Topic == topic && !known[one] })
+	found := make(map[server.Topic]bool)
+
+	for _, one := range here.Unread {
+		if !known[one] {
+			found[one.Topic] = true
+		}
+	}
+
+	return found
 }
 
 // known reports whether something was read both times. When it was only read now, nobody knows what is new in it.
-func (l *list) known(topic server.Topic, what string, before, after bool) bool {
-	if after && !before {
-		l.addf(topic, "%s not read the last time", what)
+func known[T any](l *list, topic server.Topic, what string, before, after T, missing func(T) bool) bool {
+	if missing(after) {
+		return false
 	}
 
-	return before && after
+	if missing(before) {
+		l.addf(topic, "%s not read the last time", what)
+
+		return false
+	}
+
+	return true
+}
+
+func noList[T any](list []T) bool {
+	return list == nil
+}
+
+func nothing[T any](one *T) bool {
+	return one == nil
 }
 
 func (l *list) system() {
@@ -89,17 +115,16 @@ func (l *list) system() {
 }
 
 func (l *list) updates(before, after *server.Updates) {
-	if !l.known(server.TopicUpdates, "updates were", before != nil, after != nil) {
+	if !known(l, server.TopicUpdates, "updates were", before, after, nothing) {
 		return
 	}
 
-	old, seen, now := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	waiting, urgent, gone := 0, 0, 0
-
+	seen, now := map[string]bool{}, map[string]bool{}
 	for i := range before.Waiting {
-		old[before.Waiting[i].Name] = true
 		seen[before.Waiting[i].Name+" "+before.Waiting[i].Available] = true
 	}
+
+	waiting, urgent := 0, 0
 
 	for i := range after.Waiting {
 		one := &after.Waiting[i]
@@ -114,14 +139,8 @@ func (l *list) updates(before, after *server.Updates) {
 		}
 	}
 
-	for name := range old {
-		if !now[name] {
-			gone++
-		}
-	}
-
 	// A list that is missing now takes its updates with it.
-	if gone > 0 && !missed(server.TopicUpdates, l.after, l.before) {
+	if gone := without(before.Waiting, now); gone > 0 && !l.missedNow[server.TopicUpdates] {
 		l.addf(server.TopicUpdates, "%s no longer waiting", words.Count(gone, "package"))
 	}
 
@@ -135,9 +154,22 @@ func (l *list) updates(before, after *server.Updates) {
 	}
 }
 
+// without counts the packages that are not among the names.
+func without(all []server.Update, names map[string]bool) int {
+	left := map[string]bool{}
+
+	for i := range all {
+		if !names[all[i].Name] {
+			left[all[i].Name] = true
+		}
+	}
+
+	return len(left)
+}
+
 func (l *list) restart(before, after *server.Restart) {
 	switch {
-	case !l.known(server.TopicRestart, "the need for a restart was", before != nil, after != nil) || before.Needed == after.Needed:
+	case !known(l, server.TopicRestart, "the need for a restart was", before, after, nothing) || before.Needed == after.Needed:
 	case after.Needed:
 		l.addf(server.TopicRestart, "a restart became needed")
 	default:
@@ -175,7 +207,7 @@ type texts struct {
 // what could not be read the last time is not called new without saying so.
 func compare[T any](l *list, topic server.Topic, before, after table[T], say texts, same func(name string, before, after []*T)) {
 	hidden := ""
-	if missed(topic, l.before, l.after) {
+	if l.missedThen[topic] {
 		hidden = ", or it was not read the last time"
 	}
 
@@ -187,7 +219,7 @@ func compare[T any](l *list, topic server.Topic, before, after table[T], say tex
 		}
 	}
 
-	if missed(topic, l.after, l.before) {
+	if l.missedNow[topic] {
 		return
 	}
 
@@ -200,7 +232,7 @@ func compare[T any](l *list, topic server.Topic, before, after table[T], say tex
 
 func (l *list) certificates() {
 	before, after := l.before.Certificates, l.after.Certificates
-	if !l.known(server.TopicCertificates, "certificates were", before != nil, after != nil) {
+	if !known(l, server.TopicCertificates, "certificates were", before, after, noList) {
 		return
 	}
 
@@ -224,7 +256,7 @@ func (l *list) certificates() {
 
 func (l *list) units() {
 	before, after := l.before.FailedUnits, l.after.FailedUnits
-	if !l.known(server.TopicJobs, "failed services were", before != nil, after != nil) {
+	if !known(l, server.TopicJobs, "failed services were", before, after, noList) {
 		return
 	}
 
@@ -250,7 +282,7 @@ func (l *list) units() {
 
 func (l *list) jobs() {
 	before, after := l.before.Jobs, l.after.Jobs
-	if !l.known(server.TopicJobs, "jobs were", before != nil, after != nil) {
+	if !known(l, server.TopicJobs, "jobs were", before, after, noList) {
 		return
 	}
 
@@ -304,7 +336,7 @@ func (l *list) disks() {
 	const step = 10
 
 	before, after := l.before.Disks, l.after.Disks
-	if !l.known(server.TopicDisk, "disks were", before != nil, after != nil) {
+	if !known(l, server.TopicDisk, "disks were", before, after, noList) {
 		return
 	}
 
@@ -318,17 +350,10 @@ func (l *list) disks() {
 			}
 
 			if now.ReadOnly != old.ReadOnly {
-				l.addf(server.TopicDisk, "%s can %s be written", name, noLonger(now.ReadOnly))
+				word := map[bool]string{true: "no longer", false: "now"}[now.ReadOnly]
+				l.addf(server.TopicDisk, "%s can %s be written", name, word)
 			}
 		})
-}
-
-func noLonger(is bool) string {
-	if is {
-		return "no longer"
-	}
-
-	return "now"
 }
 
 func abs(number int) int {
@@ -337,7 +362,7 @@ func abs(number int) int {
 
 func (l *list) containers() {
 	before, after := l.before.Containers, l.after.Containers
-	if !l.known(server.TopicContainers, "containers were", before != nil, after != nil) {
+	if !known(l, server.TopicContainers, "containers were", before, after, noList) {
 		return
 	}
 
@@ -368,34 +393,32 @@ type open struct {
 
 func (l *list) ports() {
 	before, after := l.before.Ports, l.after.Ports
-	if !l.known(server.TopicPorts, "ports were", before != nil, after != nil) {
+	if !known(l, server.TopicPorts, "ports were", before, after, noList) {
 		return
 	}
 
 	old, now := listening(before), listening(after)
 
-	for i := range after {
-		name := portName(&after[i])
-		one, known := now[name], old[name]
-
-		switch {
-		case one.port != &after[i] || one.isRandom() && (known == nil || known.isRandom()):
-		case known == nil:
-			l.addf(server.TopicPorts, "%s was opened%s", name, local(one.port))
-		default:
+	for _, name := range now.names {
+		if one, known := now.named[name], old.named[name]; known != nil {
 			l.port(name, known, one)
+		} else if !one.isRandom() {
+			l.addf(server.TopicPorts, "%s was opened%s", name, one.local())
 		}
 	}
 
-	for i := range before {
-		name := portName(&before[i])
-		if one := old[name]; one.port == &before[i] && now[name] == nil && !one.isRandom() {
+	for _, name := range old.names {
+		if now.named[name] == nil && !old.named[name].isRandom() {
 			l.addf(server.TopicPorts, "%s was closed", name)
 		}
 	}
 }
 
 func (l *list) port(name string, before, after *open) {
+	if before.isRandom() && after.isRandom() {
+		return
+	}
+
 	if !slices.Equal(before.addresses, after.addresses) {
 		l.addf(server.TopicPorts, "%s listens on %s instead of %s",
 			name, strings.Join(after.addresses, ", "), strings.Join(before.addresses, ", "))
@@ -406,35 +429,38 @@ func (l *list) port(name string, before, after *open) {
 	}
 }
 
-func portName(one *server.Port) string {
-	return fmt.Sprintf("%d/%s", one.Port, one.Protocol)
+// openList holds the ports by their name, in the order of the list.
+type openList struct {
+	names []string
+	named map[string]*open
 }
 
-func local(one *server.Port) string {
-	if one.Open {
-		return ""
-	}
-
-	return ", for the server itself"
-}
-
-func listening(all []server.Port) map[string]*open {
-	found := make(map[string]*open, len(all))
+func listening(all []server.Port) openList {
+	found := openList{named: make(map[string]*open, len(all))}
 
 	for i := range all {
-		name := portName(&all[i])
-		if found[name] == nil {
-			found[name] = &open{port: &all[i]}
+		name := fmt.Sprintf("%d/%s", all[i].Port, all[i].Protocol)
+		if found.named[name] == nil {
+			found.names = append(found.names, name)
+			found.named[name] = &open{port: &all[i]}
 		}
 
-		found[name].addresses = append(found[name].addresses, all[i].Addresses...)
+		found.named[name].addresses = append(found.named[name].addresses, all[i].Addresses...)
 	}
 
-	for _, one := range found {
+	for _, one := range found.named {
 		slices.Sort(one.addresses)
 	}
 
 	return found
+}
+
+func (o *open) local() string {
+	if o.port.Open {
+		return ""
+	}
+
+	return ", for the server itself"
 }
 
 // isRandom reports whether the system may have chosen the port. A program that asks for any free one gets another one
@@ -446,7 +472,7 @@ func (o *open) isRandom() bool {
 }
 
 func (l *list) ssh(before, after *server.SSH) {
-	if !l.known(server.TopicUsers, "settings of SSH were", before != nil, after != nil) {
+	if !known(l, server.TopicUsers, "settings of SSH were", before, after, nothing) {
 		return
 	}
 
@@ -464,11 +490,7 @@ func (l *list) ssh(before, after *server.SSH) {
 }
 
 func allowed(is bool) string {
-	if is {
-		return "allowed"
-	}
-
-	return "not allowed"
+	return map[bool]string{true: "allowed", false: "not allowed"}[is]
 }
 
 func limits(all []string) string {

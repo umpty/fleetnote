@@ -34,3 +34,16 @@ func (c *Container) FullName() string {
 
 	return c.Name + " of " + c.Owner
 }
+
+// Urgent counts the updates for security.
+func (u *Updates) Urgent() int {
+	count := 0
+
+	for i := range u.Waiting {
+		if u.Waiting[i].Security {
+			count++
+		}
+	}
+
+	return count
+}

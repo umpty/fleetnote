@@ -267,6 +267,14 @@ ls -ln /proc/[0-9]*/fd 2> /dev/null | awk -v ports="$ports" '
 done 2> /dev/null
 ended 0
 
+# rpm and dnf write to their databases and lists when root asks them something, so nobody asks where that works.
+modest=
+if [ "$root" -eq 0 ] && has rpm && has setpriv; then
+  modest='setpriv --reuid 65534 --regid 65534 --clear-groups --'
+  # shellcheck disable=SC2086
+  within 10 $modest rpm -q rpm > /dev/null || modest=
+fi
+
 section updates
 ended 0
 if has apt-cache && has dpkg-query; then
@@ -294,20 +302,29 @@ elif has dnf5; then
   # Without these settings it copies the cache to the home directory and writes a log.
   quiet='-q -C --setopt=build_cache=0 --setopt=cachedir=/var/cache/libdnf5 --setopt=logdir=/proc'
   # shellcheck disable=SC2086
-  ask dnf5 20 1048576 dnf5 $quiet repo list --json
+  keep 20 dnf5 $quiet repo list --json
+  item dnf5
+  printf '%s\n' "$kept"
+  ended "$code"
+  # A file about a repository can be closed to others.
+  wanted=$kept
+  # shellcheck disable=SC2086
+  if [ -n "$modest" ]; then keep 20 $modest dnf5 $quiet repo list --json; fi
+  [ "$kept" = "$wanted" ] || modest=
   # shellcheck disable=SC2016
   ask times 5 1048576 sh -c 'stat -c "%Y %n" /var/cache/libdnf5/*/repodata/*; true'
   # shellcheck disable=SC2086
-  ask all 30 4194304 dnf5 $quiet check-upgrade --json
+  ask all 30 4194304 $modest dnf5 $quiet check-upgrade --json
   # shellcheck disable=SC2086
-  ask security 30 4194304 dnf5 $quiet check-upgrade --security --json
-  ask installed 20 4194304 rpm -qa --qf '%{NAME} %{ARCH} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n'
+  ask security 30 4194304 $modest dnf5 $quiet check-upgrade --security --json
+  # shellcheck disable=SC2086
+  ask installed 20 4194304 $modest rpm -qa --qf '%{NAME} %{ARCH} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n'
 elif has dnf; then
   python=/usr/libexec/platform-python
   [ -x "$python" ] || python=python3
   # The command itself writes logs and locks. Its library does not have to.
   ask dnf 40 4194304 "$python" -I -B -c '
-import os
+import glob, os
 import dnf, dnf.const, dnf.lock, dnf.rpm, dnf.yum.misc
 class Lock:
     def __enter__(self): return self
@@ -329,6 +346,13 @@ def primary(repo):
     except Exception: return ""
 # One list that is missing would stop the reading of the others, unless a setting says to skip it.
 for name in wanted: base.repos[name].skip_if_unavailable = True
+# The library writes a note on each list that it reads for the first time, unless it has no right to.
+if os.getuid() == 0:
+    os.setegid(65534); os.seteuid(65534)
+    try:
+        for name in glob.glob("/var/cache/dnf/*/repodata/*"): open(name, "rb").close()
+    except OSError:
+        os.seteuid(0); os.setegid(0)
 base.fill_sack_from_repos_in_cache(load_system_repo=True)
 for name in wanted:
     path = primary(base.repos[name]) if base.repos[name].enabled else ""
@@ -368,7 +392,8 @@ if has dpkg-query; then
   ask kernels 20 1048576 dpkg-query -W -f '${db:Status-Status} ${Package} ${Version}\n' 'linux-image-*'
 fi
 if has rpm; then
-  ask since 20 1048576 rpm -q --qf '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' \
+  # shellcheck disable=SC2086
+  ask since 20 1048576 $modest rpm -q --qf '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' \
     kernel kernel-core kernel-rt kernel-rt-core kernel-default glibc systemd dbus dbus-daemon dbus-broker linux-firmware openssl-libs gnutls
 fi
 
@@ -537,11 +562,15 @@ if [ "$root" -eq 0 ]; then
     ended 0
   fi
   rules=
-  for one in /etc/sudoers /usr/etc/sudoers; do
+  # The one that is written in Rust has a file of its own when somebody made it.
+  case "$(readlink -f "$(command -v sudo)")" in */cargo/*) own=/etc/sudoers-rs ;; *) own= ;; esac
+  for one in $own /etc/sudoers /usr/etc/sudoers; do
     if [ -z "$rules" ] && [ -e "$one" ]; then rules=$one; fi
   done
-  if [ -n "$rules" ] && has cvtsudoers; then
-    ask sudoers 10 4194304 cvtsudoers -e -f json "$rules"
+  converter=cvtsudoers
+  has "$converter" || converter=cvtsudoers.ws
+  if [ -n "$rules" ] && has "$converter"; then
+    ask sudoers 10 4194304 "$converter" -e -f json "$rules"
   elif [ -n "$rules" ] || has sudo; then
     item sudoers
     ended 127

@@ -8,7 +8,7 @@ import (
 
 func (l *list) users() {
 	before, after := l.before.Users, l.after.Users
-	if !l.known(server.TopicUsers, "users were", before != nil, after != nil) {
+	if !known(l, server.TopicUsers, "users were", before, after, noList) {
 		return
 	}
 
@@ -51,16 +51,22 @@ func (l *list) user(before, after *server.User) {
 
 // rights compares what makes a user an administrator. Without a digest the rules for sudo were not read.
 func (l *list) rights(before, after *server.User) {
-	switch unread := before.Rules == ""; {
-	case after.Rules == "" && !unread:
-	case before.Admin != after.Admin && unread && after.Rules != "":
+	unread := before.Rules == ""
+	if after.Rules == "" && !unread {
+		return
+	}
+
+	switch {
+	case before.Admin == after.Admin:
+		if before.Rules != after.Rules && !unread {
+			l.addf(server.TopicUsers, "%s has other rules for sudo", after.Name)
+		}
+	case unread && after.Rules != "":
 		l.addf(server.TopicUsers, "%s, or it was not read the last time", power(after))
-	case before.Admin != after.Admin && after.Admin == "":
+	case after.Admin == "":
 		l.addf(server.TopicUsers, "%s is no longer an administrator", after.Name)
-	case before.Admin != after.Admin:
+	default:
 		l.addf(server.TopicUsers, "%s", power(after))
-	case before.Rules != after.Rules && !unread:
-		l.addf(server.TopicUsers, "%s has other rules for sudo", after.Name)
 	}
 }
 
@@ -79,7 +85,7 @@ func (l *list) password(before, after *server.User) {
 }
 
 func (l *list) keys(before, after *server.User) {
-	if !l.known(server.TopicUsers, "the keys of "+after.Name+" were", before.Keys != nil, after.Keys != nil) {
+	if !known(l, server.TopicUsers, "the keys of "+after.Name+" were", before.Keys, after.Keys, noList) {
 		return
 	}
 

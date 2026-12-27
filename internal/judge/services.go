@@ -13,15 +13,7 @@ func (v *verdict) updates(updates *server.Updates) {
 		return
 	}
 
-	urgent := 0
-
-	for _, one := range updates.Waiting {
-		if one.Security {
-			urgent++
-		}
-	}
-
-	if urgent > 0 {
+	if urgent := updates.Urgent(); urgent > 0 {
 		v.addf(server.Notice, server.TopicUpdates, "%s for security %s", words.Count(urgent, "update"), wait(urgent))
 	}
 
@@ -174,7 +166,8 @@ func (v *verdict) containers(containers []server.Container) {
 }
 
 func (v *verdict) users(users []server.User) {
-	for _, one := range users {
+	for i := range users {
+		one := &users[i]
 		if one.Password == server.PasswordNone {
 			v.addf(server.Notice, server.TopicUsers, "%s has an empty password", one.Name)
 		}

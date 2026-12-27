@@ -12,7 +12,10 @@ import (
 	"github.com/umpty/fleetnote/internal/server"
 )
 
-const mark = "fleetnote-TEST"
+const (
+	mark  = "fleetnote-TEST"
+	empty = "nothing"
+)
 
 func moment(t *testing.T, text string) time.Time {
 	t.Helper()
@@ -65,7 +68,7 @@ func answer(text string) []byte {
 	return []byte(said.String())
 }
 
-func ask() probe.Questions {
+func ask() *probe.Questions {
 	return probe.New(probe.Options{Digest: func(text string) string { return "#" + strconv.Itoa(len(text)) }}).WithMark(mark)
 }
 
@@ -110,6 +113,7 @@ func equal(t *testing.T, what string, got any, want string) {
 }
 
 const head = "\n@= login\n1000\nops\n\n@= system\nLinux\n6.12.1\n#1 SMP\nx86_64\nlab\n"
+
 const rootHead = "\n@= login\n0\nroot\n\n@= system\nLinux\n6.12.1\n#1 SMP\nx86_64\nlab\n"
 
 func TestEveryScriptHasItsOwnMark(t *testing.T) {
@@ -297,7 +301,7 @@ func TestRefusesOtherAnswers(t *testing.T) {
 		name, text string
 		want       error
 	}{
-		{"nothing", "", probe.ErrNoAnswer},
+		{empty, "", probe.ErrNoAnswer},
 		{"another program", "This account is currently not available.\n", probe.ErrNoAnswer},
 		{"only a login", "\n@= login\n0\nroot\n", probe.ErrNoAnswer},
 		{"another mark", "\nfleetnote-OTHER= login\n0\n\nfleetnote-OTHER= system\nLinux\n\nfleetnote-OTHER= end\n", probe.ErrNoAnswer},

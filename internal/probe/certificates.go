@@ -26,22 +26,7 @@ func (r *reader) certificates() {
 	list := &certificateList{prints: map[string]*server.Certificate{}, seen: map[string]bool{}}
 
 	for _, item := range section.items[1:] {
-		kind, place, _ := strings.Cut(item.name, " ")
-
-		switch kind {
-		case "search":
-			if item.fault() != "" {
-				r.unread("some settings of web and mail servers", cmp.Or(reasonForSearch(item, r.server.Login.Root), item.fault()))
-			}
-		case "settings":
-			r.unreadSettings(item)
-		case "folder":
-			r.whole(item, "certificates in "+safe.Line(place))
-		case "file", "kept":
-			if r.whole(item, "certificate "+safe.Line(place)) {
-				r.addCertificate(list, item, place, kind == "file")
-			}
-		}
+		r.placed(list, item)
 	}
 
 	r.shown(shown, list)
@@ -54,20 +39,37 @@ func (r *reader) certificates() {
 	r.server.Certificates = append([]*server.Certificate{}, list.all...)
 }
 
+// placed reads one answer about the files of the server.
+func (r *reader) placed(list *certificateList, item *item) {
+	kind, place, _ := strings.Cut(item.name, " ")
+
+	switch kind {
+	case "search":
+		why := item.fault()
+		if item.is(codeNothing) && !r.server.Login.Root {
+			// The only code that find has, which it gives when it could not enter a folder.
+			why = needsRoot
+		}
+
+		if why != "" {
+			r.unread("some settings of web and mail servers", why)
+		}
+	case "settings":
+		r.unreadSettings(item)
+	case "folder":
+		r.whole(item, "certificates in "+safe.Line(place))
+	case "file", "kept":
+		if r.whole(item, "certificate "+safe.Line(place)) {
+			r.addCertificate(list, item, place, kind == "file")
+		}
+	}
+}
+
 type certificateList struct {
 	all    []*server.Certificate
 	prints map[string]*server.Certificate
 	seen   map[string]bool
 	left   int
-}
-
-// reasonForSearch explains the only code that find has, which it gives when it could not enter a folder.
-func reasonForSearch(item *item, root bool) string {
-	if item.is(codeNothing) && !root {
-		return needsRoot
-	}
-
-	return ""
 }
 
 func (r *reader) addCertificate(list *certificateList, item *item, place string, inUse bool) {
@@ -129,52 +131,44 @@ func (r *reader) unreadSettings(item *item) {
 	}
 }
 
+// shownPort is what one port answered. The names for which it gave no answer are kept by the reason.
+type shownPort struct {
+	found  bool
+	closed map[string][]string
+}
+
 // shown reads what the ports answered, without a name and for each name.
 func (r *reader) shown(section *section, list *certificateList) {
-	type outcome struct {
-		found bool
-		names []string
-	}
-
-	ports := map[string]*outcome{}
-	closed := map[string]map[string]*outcome{}
+	ports := map[string]*shownPort{}
 
 	for _, item := range section.items[1:] {
 		_, rest, _ := strings.Cut(item.name, " ")
 		port, name, _ := strings.Cut(rest, " ")
 		place := "port " + safe.Line(port)
 
-		if ports[place] == nil {
-			ports[place] = &outcome{}
+		one := ports[place]
+		if one == nil {
+			one = &shownPort{closed: map[string][]string{}}
+			ports[place] = one
 		}
 
 		// The program ends with an error as well when the port speaks another language, or does not know the name.
 		if why := item.fault(); why != "" && !item.is(codeNothing) {
-			if closed[place] == nil {
-				closed[place] = map[string]*outcome{}
-			}
-
-			if closed[place][why] == nil {
-				closed[place][why] = &outcome{}
-			}
-
-			closed[place][why].names = append(closed[place][why].names, safe.Line(name))
-
-			continue
-		}
-
-		if strings.TrimSpace(item.body) != "" {
-			ports[place].found = true
+			one.closed[why] = append(one.closed[why], safe.Line(name))
+		} else if strings.TrimSpace(item.body) != "" {
+			one.found = true
 			r.addCertificate(list, item, place, true)
 		}
 	}
 
 	for _, place := range slices.Sorted(maps.Keys(ports)) {
-		for _, why := range slices.Sorted(maps.Keys(closed[place])) {
-			r.unread("certificate of "+place+forNames(closed[place][why].names), why)
+		one := ports[place]
+
+		for _, why := range slices.Sorted(maps.Keys(one.closed)) {
+			r.unread("certificate of "+place+forNames(one.closed[why]), why)
 		}
 
-		if !ports[place].found && len(closed[place]) == 0 {
+		if !one.found && len(one.closed) == 0 {
 			r.unread("certificate of "+place, "it shows none without a name, and site=NAME in the list gives one")
 		}
 	}

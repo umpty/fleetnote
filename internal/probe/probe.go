@@ -43,22 +43,23 @@ type Options struct {
 }
 
 // New makes questions with a mark that nobody on the server can know, so that no file there can pretend to be an answer.
-func New(options Options) Questions {
-	return Questions{
+func New(options Options) *Questions {
+	return &Questions{
 		mark: "fleetnote-" + rand.Text(), sites: options.Sites, backups: options.Backups,
 		limit: options.Limit, digest: options.Digest,
 	}
 }
 
 // WithMark returns the same questions with a known mark.
-func (q Questions) WithMark(mark string) Questions {
-	q.mark = mark
+func (q *Questions) WithMark(mark string) *Questions {
+	known := *q
+	known.mark = mark
 
-	return q
+	return &known
 }
 
 // Script returns the text to run.
-func (q Questions) Script() string {
+func (q *Questions) Script() string {
 	var text strings.Builder
 
 	text.WriteString("mark=" + q.mark + "\nsites=" + quote(strings.Join(q.sites, " ")) + "\nlimit=" +
@@ -77,7 +78,7 @@ func quote(word string) string {
 
 // Read turns the output of the script into what is known about the server.
 // An answer that was cut off gives what was complete.
-func (q Questions) Read(name string, output []byte, asked, answered time.Time) (*server.Server, error) {
+func (q *Questions) Read(name string, output []byte, asked, answered time.Time) (*server.Server, error) {
 	found := &server.Server{Name: name}
 
 	said := split(string(output), q.mark)
@@ -95,25 +96,25 @@ func (q Questions) Read(name string, output []byte, asked, answered time.Time) (
 	found.Login = login(said.get("login"))
 	found.System = operatingSystem(system)
 
-	reader := reader{server: found, answer: said, digest: q.digest}
-	reader.clock(asked, answered)
+	from := reader{server: found, answer: said, digest: q.digest}
+	from.clock(asked, answered)
 
 	for _, part := range []struct {
 		topic server.Topic
 		read  func()
 	}{
-		{server.TopicMemory, reader.memory},
-		{server.TopicDisk, reader.disks},
-		{server.TopicUpdates, reader.updates},
-		{server.TopicRestart, reader.restart},
-		{server.TopicJobs, reader.jobs},
-		{server.TopicContainers, reader.containers},
-		{server.TopicPorts, reader.ports},
-		{server.TopicUsers, reader.users},
-		{server.TopicCertificates, reader.certificates},
-		{server.TopicBackup, reader.backups},
+		{server.TopicMemory, from.memory},
+		{server.TopicDisk, from.disks},
+		{server.TopicUpdates, from.updates},
+		{server.TopicRestart, from.restart},
+		{server.TopicJobs, from.jobs},
+		{server.TopicContainers, from.containers},
+		{server.TopicPorts, from.ports},
+		{server.TopicUsers, from.users},
+		{server.TopicCertificates, from.certificates},
+		{server.TopicBackup, from.backups},
 	} {
-		reader.topic = part.topic
+		from.topic = part.topic
 		part.read()
 	}
 

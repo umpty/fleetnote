@@ -76,10 +76,8 @@ func options(text string) map[string][]string {
 
 func passwords(values map[string][]string) bool {
 	for _, name := range []string{"passwordauthentication", "kbdinteractiveauthentication", "challengeresponseauthentication"} {
-		for _, value := range values[name] {
-			if value == yes {
-				return true
-			}
+		if slices.Contains(values[name], yes) {
+			return true
 		}
 	}
 

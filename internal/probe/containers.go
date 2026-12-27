@@ -29,36 +29,11 @@ func (r *reader) containers() {
 		return
 	}
 
-	found := []server.Container{}
-	whole := true
+	found, whole := r.dockers(section)
 
-	for _, item := range section.items[1:] {
-		if !strings.HasPrefix(item.name, engineDocker) || item.name == "docker images" {
-			continue
-		}
-
-		if why := closedDocker(item); why != "" {
-			r.unread(dockerTopic, why)
-
-			whole = whole && item.name == "docker rootless"
-
-			continue
-		}
-
-		found = append(found, r.docker(item, section.find("docker images"))...)
-	}
-
-	monitors := monitors(section.find("conmon").text())
-
-	for _, item := range append(section.items[1:len(section.items):len(section.items)], accounts.items[1:]...) {
-		if !strings.HasPrefix(item.name, "podman ") && !strings.HasPrefix(item.name, "volatile ") {
-			continue
-		}
-
-		containers, valid := r.podman(item, monitors)
-		found = append(found, containers...)
-		whole = whole && valid
-	}
+	more, valid := r.podmans(section, accounts)
+	found = append(found, more...)
+	whole = whole && valid
 
 	if !r.server.Login.Root {
 		r.unread("containers of podman of other users", needsRoot)
@@ -72,6 +47,46 @@ func (r *reader) containers() {
 	if whole || len(found) > 0 {
 		r.server.Containers = found
 	}
+}
+
+// podmans returns the containers of podman of every user, and whether these can be all.
+func (r *reader) podmans(sections ...*section) (found []server.Container, whole bool) {
+	monitors := monitors(sections[0].find("conmon").text())
+	whole = true
+
+	for _, section := range sections {
+		for _, item := range section.items[1:] {
+			if kind, _, _ := strings.Cut(item.name, " "); kind == enginePodman || kind == "volatile" {
+				containers, valid := r.podman(item, monitors)
+				found = append(found, containers...)
+				whole = whole && valid
+			}
+		}
+	}
+
+	return found, whole
+}
+
+// dockers returns the containers of docker, and whether these can be all.
+func (r *reader) dockers(section *section) (found []server.Container, whole bool) {
+	found = []server.Container{}
+	whole = true
+
+	for _, item := range section.items[1:] {
+		if !strings.HasPrefix(item.name, engineDocker) || item.name == "docker images" {
+			continue
+		}
+
+		if why := closedDocker(item); why != "" {
+			r.unread(dockerTopic, why)
+
+			whole = whole && item.name == "docker rootless"
+		} else {
+			found = append(found, r.docker(item, section.find("docker images"))...)
+		}
+	}
+
+	return found, whole
 }
 
 // closedDocker returns why docker was not asked, and nothing when it answered.
@@ -203,9 +218,9 @@ func (r *reader) podman(item *item, monitors map[string]monitor) (found []server
 			State: stateStopped, Built: built[one.Image],
 		}
 
-		if monitor, runs := monitors[one.ID]; runs && r.isOf(monitor, owner) {
+		if beside, runs := monitors[one.ID]; runs && r.isOf(beside, owner) {
 			container.State = stateRunning
-			container.Started = r.startOf(monitor)
+			container.Started = r.startOf(beside)
 			container.Health = r.health(path.Join(folder, one.ID, "userdata", "healthcheck.log"))
 		}
 

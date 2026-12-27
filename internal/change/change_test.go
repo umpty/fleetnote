@@ -16,6 +16,8 @@ const (
 	web     = "web"
 	running = "running"
 	tcp     = "tcp"
+	job     = "/srv/run"
+	digits  = "SHA256:1"
 
 	home       = "127.0.0.1"
 	everywhere = "0.0.0.0"
@@ -44,17 +46,19 @@ func base() *server.Server {
 			{Names: []string{"shop"}, Fingerprint: "1"}, {Names: []string{"old"}, Fingerprint: "2"},
 		},
 		FailedUnits: []server.Unit{{Name: "a.service"}},
-		Jobs:        []server.Job{{Name: "restic.timer"}, {Name: "/srv/run", When: "5 1 * * *", User: web}},
+		Jobs:        []server.Job{{Name: "restic.timer"}, {Name: job, When: "5 1 * * *", User: web}},
 		Disks:       []server.Disk{{Mount: "/", Used: 60, Available: 40}, {Mount: "/old"}},
 		Containers: []server.Container{
 			{Name: web, Image: "nginx:1", State: running}, {Name: "db", Image: "pg", State: running, Built: at(9 * words.Day)}, {Name: "gone"},
 		},
 		Ports: []server.Port{
-			{Port: 22, Protocol: tcp, Open: true}, {Port: 25, Protocol: tcp, Open: true},
-			{Port: 5432, Protocol: tcp, Open: true, Addresses: []string{"10.0.0.1"}}, {Port: 40000, Protocol: tcp, Addresses: []string{home}},
+			{Port: 22, Protocol: tcp, Open: true},
+			{Port: 25, Protocol: tcp, Open: true},
+			{Port: 5432, Protocol: tcp, Open: true, Addresses: []string{"10.0.0.1"}},
+			{Port: 40000, Protocol: tcp, Addresses: []string{home}},
 		},
 		Users: []server.User{
-			{Name: ops, Admin: "sudo", Password: "set", Keys: []server.Key{{Fingerprint: "SHA256:1", Comment: "a"}}},
+			{Name: ops, Admin: "sudo", Password: "set", Keys: []server.Key{{Fingerprint: digits, Comment: "a"}}},
 			{Name: "left"},
 			{Name: "hidden", Keys: nil},
 		},
@@ -100,14 +104,16 @@ func TestFindsWhatChanged(t *testing.T) {
 		{Names: []string{"shop"}, Fingerprint: "3", Ends: now().Add(90 * words.Day)}, {Names: []string{"new"}, Fingerprint: "4"},
 	}
 	after.FailedUnits = []server.Unit{{Name: "b.service"}}
-	after.Jobs = []server.Job{{Name: "restic.timer"}, {Name: "/srv/run", When: "5 2 * * *", User: web}}
+	after.Jobs = []server.Job{{Name: "restic.timer"}, {Name: job, When: "5 2 * * *", User: web}}
 	after.Disks = []server.Disk{{Mount: "/", Used: 70, Available: 30, ReadOnly: true}, {Mount: "/new"}}
 	after.Containers = []server.Container{
 		{Name: web, Image: "nginx:2", State: "exited"}, {Name: "db", Image: "pg", State: running, Built: at(words.Day)}, {Name: "added"},
 	}
 	after.Ports = []server.Port{
-		{Port: 22, Protocol: tcp, Open: true}, {Port: 5432, Protocol: tcp, Open: true, Addresses: []string{everywhere}},
-		{Port: 8080, Protocol: tcp, Addresses: []string{home}}, {Port: 40000, Protocol: tcp, Open: true, Addresses: []string{everywhere}},
+		{Port: 22, Protocol: tcp, Open: true},
+		{Port: 5432, Protocol: tcp, Open: true, Addresses: []string{everywhere}},
+		{Port: 8080, Protocol: tcp, Addresses: []string{home}},
+		{Port: 40000, Protocol: tcp, Open: true, Addresses: []string{everywhere}},
 		{Port: 51820, Protocol: "udp", Open: true},
 	}
 	after.Users = []server.User{
@@ -204,8 +210,10 @@ func TestDoesNotCallSomethingGoneThatCouldNotBeRead(t *testing.T) {
 	after.Containers = []server.Container{}
 	after.Updates.Waiting = nil
 	after.Unread = []server.Unread{
-		{Topic: server.TopicCertificates, What: "certificate of port 443"}, {Topic: server.TopicJobs, What: "timers"},
-		{Topic: server.TopicContainers, What: "containers of podman"}, {Topic: server.TopicUpdates, What: "list of packages x"},
+		{Topic: server.TopicCertificates, What: "certificate of port 443"},
+		{Topic: server.TopicJobs, What: "timers"},
+		{Topic: server.TopicContainers, What: "containers of podman"},
+		{Topic: server.TopicUpdates, What: "list of packages x"},
 	}
 	expect(t, base(), after)
 
@@ -239,8 +247,8 @@ func TestNoticesAChangeBehindTheSameName(t *testing.T) {
 
 	const some = "sudo for some commands"
 
-	limited, other := server.Key{Fingerprint: "SHA256:1", Limited: true, Digest: "a"}, server.Key{Fingerprint: "SHA256:1", Limited: true, Digest: "b"}
-	free := server.Key{Fingerprint: "SHA256:1"}
+	limited, other := server.Key{Fingerprint: digits, Limited: true, Digest: "a"}, server.Key{Fingerprint: digits, Limited: true, Digest: "b"}
+	free := server.Key{Fingerprint: digits}
 
 	expect(t, user(some, "a", false), user("sudo", "b", false), "users: ops is an administrator by sudo")
 	expect(t, user(some, "a", false), user(some, "b", false), "users: ops has other rules for sudo")
@@ -264,7 +272,7 @@ func TestNoticesAChangeBehindTheSameName(t *testing.T) {
 		return one
 	}
 	run := func(digest string) server.Job {
-		return server.Job{Kind: "cron", Name: "/srv/run", When: "@daily", User: web, Digest: digest}
+		return server.Job{Kind: "cron", Name: job, When: "@daily", User: web, Digest: digest}
 	}
 	script := func(digest string) server.Job {
 		return server.Job{Kind: "script", Name: "clean", When: "daily", Digest: digest}
@@ -286,17 +294,17 @@ func TestComparesHugeListsInTime(t *testing.T) {
 
 	const count = 20_000
 
-	build := func(name string) *server.Server {
+	build := func(prefix string) *server.Server {
 		one := base()
 
 		for i := range count {
-			name := name + strconv.Itoa(i)
+			name := prefix + strconv.Itoa(i)
 			one.Updates.Waiting = append(one.Updates.Waiting, server.Update{Name: name})
 			one.Certificates = append(one.Certificates, &server.Certificate{Names: []string{name}, Fingerprint: name})
 			one.FailedUnits = append(one.FailedUnits, server.Unit{Name: name})
 			one.Jobs = append(one.Jobs, server.Job{Name: name})
 			one.Containers = append(one.Containers, server.Container{Name: name})
-			one.Users = append(one.Users, server.User{Name: name})
+			one.Users = append(one.Users, server.User{Name: name}, server.User{Name: strconv.Itoa(i), Keys: []server.Key{{Fingerprint: name}}})
 			one.Ports = append(one.Ports, server.Port{Port: i, Protocol: name, Open: true})
 			one.Unread = append(one.Unread, server.Unread{What: name})
 		}

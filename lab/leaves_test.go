@@ -14,15 +14,24 @@ import (
 // These differ after any login over SSH, or by themselves. Everything else that differs after a run is a fault.
 var allowed = map[string]*regexp.Regexp{
 	"the system keeps a record of each login": regexp.MustCompile(
-		`^file (/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|cron)|/var/lib/(lastlog|wtmpdb)(/.*)?|/run/utmp|/run/lastlog.*)$`),
+		`^file (/var/log/(wtmp|btmp|lastlog|auth\.log|secure|syslog|messages|cron|audit/audit\.log)|/var/lib/(lastlog|wtmpdb)(/.*)?|/run/utmp|/run/lastlog.*)$`,
+	),
+	"rsyslog remembers how far it read the journal":                         regexp.MustCompile(`^file /var/(lib|spool)/rsyslog(/imjournal\.state)?$`),
 	"the greeting is made again at each login, and that touches its folder": regexp.MustCompile(`^file /run(/motd\.dynamic)?$`),
 	"the journal gets a line for each login":                                regexp.MustCompile(`^file /(var|run)/log/journal(/.*)?$`),
 	"systemd keeps the state of sessions and of its clock in files": regexp.MustCompile(
-		`^file (/run/systemd/(sessions|users|units|transient|journal|seats|propagate)(/.*)?|/run/user(/.*)?|/var/lib/systemd/(timesync/clock|timers/.*|linger))$`),
-	"the terminal of the one who looks": regexp.MustCompile(`^file /dev/(pts(/.*)?|ptmx|null|tty|console)$`),
-	"rpm opens its database this way for every question, also to rpm -q": regexp.MustCompile(
-		`^file /(var/lib|usr/lib/sysimage|usr/share)/rpm(/(rpmdb\.sqlite-(shm|wal)|__db\.\d+|\.dbenv\.lock|\.rpm\.lock))?$`),
+		`^file (/run/systemd/(sessions|users|units|transient|journal|seats|propagate)(/.*)?|/run/user(/.*)?|/var/lib/systemd/(timesync(/clock)?|timers(/.*)?|linger))$`,
+	),
+	"each login is a session": regexp.MustCompile(`^(group user\.slice/user-\d+\.slice/|unit )session-\w+\.scope$`),
+	"the clock and the network keep their state": regexp.MustCompile(
+		`^file (/var/lib/(chrony|NetworkManager|dhcpcd|dhcp)|/run/(NetworkManager|chrony|chrony-dhcp|systemd/(netif|timesync|resolve)))(/.*)?$`,
+	),
+	"the terminal of the one who looks":                             regexp.MustCompile(`^file /dev/(pts(/.*)?|ptmx|null|tty|console|ttyS0)$`),
+	"systemd-userdbd replaces the workers that answered at a login": regexp.MustCompile(`^process .* systemd-userwork: `),
 }
+
+// A login starts these for a user, and they end some seconds after it.
+var ofLogins = regexp.MustCompile(`^(unit (user@|user-runtime-dir@|user-|run-user-|session-)|group user\.slice/)`)
 
 // picture lists every file with its times, every process, and every service and group of processes.
 func (m machine) picture(t *testing.T) map[string]string {
@@ -30,10 +39,12 @@ func (m machine) picture(t *testing.T) map[string]string {
 
 	text := m.truth(t, `
 		mine=$(awk '{ sub(/^.*\) /, ""); print $4 }' /proc/$$/stat)
+		session=$(grep -o 'session-.*[.]scope' /proc/$$/cgroup | tail -n 1)
 		find / \( -path /proc -o -path /sys \) -prune -o -printf 'file %p\t%y %m %U:%G %s bytes, written %TT, changed %CT %CD\n' 2> /dev/null
 		for process in /proc/[0-9]*; do
 			line=$(tr '\0\n' '  ' < "$process/cmdline") 2> /dev/null
 			[ -n "$line" ] || continue
+			if [ -n "$session" ] && grep -q "$session" "$process/cgroup"; then continue; fi
 			awk -v line="$line" -v mine="$mine" '{ id = $1; sub(/^.*\) /, ""); if ($4 != mine) print "process " id " since " $20 "\t" line }' "$process/stat"
 		done 2> /dev/null
 		find /sys/fs/cgroup -type d -printf 'group %P\tthere\n' 2> /dev/null
@@ -64,25 +75,25 @@ func differences(before, after map[string]string) []string {
 
 	add := func(name, text string) {
 		for _, pattern := range allowed {
-			if pattern.MatchString(name) {
+			if pattern.MatchString(name) || pattern.MatchString(name+" "+text) {
 				return
 			}
 		}
 
-		found = append(found, name+": "+text)
+		found = append(found, name+" "+text)
 	}
 
 	for name, state := range after {
 		if old, known := before[name]; !known {
-			add(name, "new, "+state)
+			add(name, "is new: "+state)
 		} else if old != state {
-			add(name, old+" became "+state)
+			add(name, "was "+old+" and became "+state)
 		}
 	}
 
-	for name := range before {
+	for name, state := range before {
 		if _, known := after[name]; !known {
-			add(name, "gone")
+			add(name, "is gone: "+state)
 		}
 	}
 
@@ -98,6 +109,14 @@ func (m machine) leavesNothing(t *testing.T, when string, run func()) {
 	before := m.quiet(t)
 
 	run()
+
+	// A service that a question started can be gone again before the login is.
+	started := slices.DeleteFunc(differences(before, m.picture(t)), func(line string) bool {
+		return !strings.Contains(line, ".service") || !strings.Contains(line, " is new: ") || ofLogins.MatchString(line)
+	})
+	if len(started) > 0 {
+		t.Errorf("%s, a run started\n%s", when, strings.Join(started, "\n"))
+	}
 
 	var left []string
 

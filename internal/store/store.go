@@ -63,11 +63,11 @@ func (s Store) path(name string) string {
 
 // Unlock returns the store with its secret, which Digest needs. Without a stored one, and when none may be stored, the
 // secret holds for this run only.
-func (s Store) Unlock(create bool) (Store, error) {
+func (s Store) Unlock(create bool) (Store, error) { //nolint:revive // it is the option of the user
 	path := filepath.Join(s.folder, "secret")
 
 	secret, err := os.ReadFile(path) //nolint:gosec // it lies in the directory of this program
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && create && !errors.Is(err, fs.ErrNotExist) {
 		return s, fmt.Errorf("read the secret: %w", err)
 	}
 
@@ -85,7 +85,7 @@ func (s Store) Unlock(create bool) (Store, error) {
 		return s, nil
 	}
 
-	if err = s.prepare(); err != nil {
+	if err := s.prepare(); err != nil {
 		return s, err
 	}
 

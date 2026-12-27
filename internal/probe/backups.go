@@ -22,7 +22,7 @@ func (r *reader) backups() {
 			continue
 		}
 
-		backup, why := files(item, r.server.Login.Root)
+		backup, why := r.files(item)
 		backup.Name = safe.Line(path)
 
 		if why != "" {
@@ -71,7 +71,7 @@ func (r *reader) backupServices() []server.Backup {
 }
 
 // files reads the time and size of the newest file, and whether all of them were seen.
-func files(item *item, root bool) (backup server.Backup, why string) {
+func (r *reader) files(item *item) (backup server.Backup, why string) {
 	why = item.fault()
 
 	switch {
@@ -79,7 +79,7 @@ func files(item *item, root bool) (backup server.Backup, why string) {
 		return server.Backup{Failed: true, Note: "there is nothing at this path"}, ""
 	case item.is(codeNothing):
 		why = "a part of it could not be read"
-		if !root {
+		if !r.server.Login.Root {
 			why = "a part of it needs root"
 		}
 	}
