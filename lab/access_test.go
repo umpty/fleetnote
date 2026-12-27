@@ -127,7 +127,7 @@ func put(path, text string) string {
 const askSudo = `
 become() {
   if su "$name" -s /bin/sh -c "sudo -k; sudo -n $* /dev/null" > /dev/null 2>&1; then echo free; return; fi
-  for whose in "$name" root jan; do
+  for whose in "$name" root jan "$2"; do
     if echo "$whose-word" | su "$name" -s /bin/sh -c "sudo -k; sudo -S -p '' $* /dev/null" > /dev/null 2>&1; then echo "$whose"; return; fi
   done
   return 1
