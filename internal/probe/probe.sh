@@ -516,27 +516,32 @@ if [ -S /var/run/docker.sock ] || has docker || [ -n "$daemon" ]; then
 fi
 # podman cannot be asked without a trace: it makes locks, databases and a process that stays. Its files tell the same.
 storage() {
-  for folder in "$2"/*-containers; do
+  for driver in overlay vfs btrfs zfs; do
+    folder=$2/$driver-containers
     [ -d "$folder" ] || continue
-    driver=${folder%-containers}
     file "podman $1 $folder" "$folder/containers.json" 16777216
     file "volatile $1 $folder" "$folder/volatile-containers.json" 16777216
-    file "images $1 $folder" "$driver-images/images.json" 16777216
-    for health in "$folder"/*/userdata/healthcheck.log; do
+    file "images $1 $folder" "$2/$driver-images/images.json" 16777216
+    for id in $running; do
+      health=$folder/$id/userdata/healthcheck.log
       if [ -f "$health" ]; then file "health $health" "$health" 1048576; fi
     done
   done
 }
+monitors=$(
+  for process in /proc/[0-9]*; do
+    if read -r name < "$process/comm" && [ "$name" = conmon ]; then
+      printf '%s ' "$(stat -c %u "$process")"
+      awk '{ sub(/^.*\) /, ""); printf "%s ", $20 }' "$process/stat"
+      tr '\0\n' '  ' < "$process/cmdline" | sed -n 's/.* -c \([0-9a-f]\{64\}\) .*/\1/p'
+      echo
+    fi
+  done 2> /dev/null
+)
 item conmon
-for process in /proc/[0-9]*; do
-  if read -r name < "$process/comm" && [ "$name" = conmon ]; then
-    printf '%s ' "$(stat -c %u "$process")"
-    awk '{ sub(/^.*\) /, ""); printf "%s ", $20 }' "$process/stat"
-    tr '\0\n' '  ' < "$process/cmdline" | sed 's/.* -c \([0-9a-f]*\) .*/\1/'
-    echo
-  fi
-done 2> /dev/null
+printf '%s\n' "$monitors"
 ended 0
+running=$(printf '%s\n' "$monitors" | awk 'NF == 3 { print $3 }')
 shared=
 if [ -f /etc/containers/storage.conf ]; then
   shared=$(open_file /etc/containers/storage.conf 1048576 text | sed -n 's/^[ \t]*graphroot[ \t]*=[ \t]*"\(.*\)".*/\1/p' | tail -n 1)
@@ -587,6 +592,8 @@ if [ "$root" -eq 0 ]; then
   fi
 fi
 users=$(open_file /etc/passwd 4194304 text)
+# Thousands of users may not take the time of everything else.
+until=$(($(date +%s) - started + 15))
 printf '%s\n' "$users" | while IFS=: read -r name _ id _ _ home shell; do
   case "$name" in "" | [-+#]*) continue ;; esac
   case "$shell" in */nologin | */false | */sync | */shutdown | */halt) login= ;; *) login=1 ;; esac
@@ -613,7 +620,14 @@ printf '%s\n' "$users" | while IFS=: read -r name _ id _ _ home shell; do
     file "keys $name" "$home/.ssh/authorized_keys" 4194304
     if [ "$code" != 44 ]; then file "keys $name" "$home/.ssh/authorized_keys2" 4194304; fi
   fi
-  if [ "$root" -eq 0 ] && has sshd; then ask "sshd $name" 5 65536 "$server" -T -C "user=$name,host=client.invalid,addr=192.0.2.1"; fi
+  if [ "$root" -ne 0 ] || ! has sshd; then
+    :
+  elif left "$until"; then
+    ask "sshd $name" 5 65536 "$server" -T -C "user=$name,host=client.invalid,addr=192.0.2.1"
+  else
+    item "sshd $name"
+    ended 126
+  fi
 done
 
 section certificates
