@@ -27,7 +27,7 @@ for name in gus finn hugo iris jan; do useradd -m -s /bin/sh "$name"; echo "$nam
 echo 'root:root-word' | chpasswd
 usermod -aG staff finn; usermod -aG staff,night hugo; usermod -aG night iris
 getent group docker > /dev/null || groupadd docker; usermod -aG docker jan
-echo text > /etc/editable
+echo text > /etc/editable; echo text > /etc/unnamed
 for name in barred late empty; do useradd -m -s /bin/sh "$name"; echo "$name:$name-word" | chpasswd; done
 usermod -L barred
 usermod -e 2020-01-01 late
@@ -137,7 +137,7 @@ become() {
 ask() {
   name=$1
   if become -u root /usr/bin/nl /dev/null; then return; fi
-  if whose=$(become -u root -e /etc/editable); then echo "edit $whose"; return; fi
+  if whose=$(become -u root -e /etc/unnamed); then echo "edit $whose"; return; fi
   for command in "/usr/bin/nl /dev/null" "/usr/bin/tac /dev/null" "/usr/bin/wc /dev/null" "-e /etc/editable"; do
     for whom in "-u root" "-u jan" "-u finn" "-u hugo" "-g staff" "-g daemon"; do
       # To become oneself, or to take a group that one has, is nothing.
