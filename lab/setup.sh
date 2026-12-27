@@ -113,7 +113,7 @@ http {
   }
 }
 END
-sed -i "s/NAMES/$(seq -s ' ' -f 'n%g.example' 1 55)/" /etc/nginx/nginx.conf
+sed -i "s/NAMES/$(seq 55 | sed 's/.*/n&.example/' | tr '\n' ' ')/" /etc/nginx/nginx.conf
 openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/zz-last.example.key -out /etc/lab/zz-last.example.pem -days 3 -subj /CN=zz-last.example
 chmod 644 /etc/lab/zz-last.example.key
 # An old nginx takes no variable here.

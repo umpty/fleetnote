@@ -122,13 +122,7 @@ func containers(t *testing.T, m machine) {
 
 	mine := m.contain(t, "podman", "ops")
 
-	var (
-		root, ops *server.Server
-		text      string
-	)
-
-	m.leavesNothing(t, "with containers", func() { root, ops, text = m.read(t) })
-
+	root, ops, text := m.read(t)
 	if strings.Contains(text, "very-secret") {
 		t.Error("the settings of a container are in the report")
 	}
@@ -138,6 +132,14 @@ func containers(t *testing.T, m machine) {
 	same(t, "containers", known(t, root), want)
 	same(t, "containers of the ordinary user", known(t, ops), mine)
 	says(t, ops, "containers of podman", "it needs root")
+
+	// The checks of the health of a container write files by themselves.
+	for _, engine := range engines {
+		m.truth(t, fmt.Sprintf("%[1]s rm -f %[1]s-up > /dev/null 2>&1; %[1]s run -d --name %[1]s-calm %[2]s sleep 100000 > /dev/null", engine, image))
+	}
+
+	shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), "ops", "podman rm -f podman-up > /dev/null 2>&1; podman run -d --name podman-calm "+image+" sleep 100000 > /dev/null")
+	m.leavesNothing(t, "with containers", func() { m.read(t) })
 
 	if len(engines) == 1 {
 		return

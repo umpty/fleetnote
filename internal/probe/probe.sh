@@ -301,22 +301,17 @@ if has apt-cache && has dpkg-query; then
 elif has dnf5; then
   # Without these settings it copies the cache to the home directory and writes a log.
   quiet='-q -C --setopt=build_cache=0 --setopt=cachedir=/var/cache/libdnf5 --setopt=logdir=/proc'
-  # shellcheck disable=SC2086
-  keep 20 dnf5 $quiet repo list --json
-  item dnf5
-  printf '%s\n' "$kept"
-  ended "$code"
   # A file about a repository can be closed to others.
-  wanted=$kept
+  who=$modest
+  if [ -n "$(within 10 find /etc/dnf /etc/yum.repos.d /var/cache/libdnf5 \( -type d ! -perm -5 -o -type f ! -perm -4 \) | head -n 1)" ]; then who=; fi
   # shellcheck disable=SC2086
-  if [ -n "$modest" ]; then keep 20 $modest dnf5 $quiet repo list --json; fi
-  [ "$kept" = "$wanted" ] || modest=
+  ask dnf5 20 1048576 $who dnf5 $quiet repo list --json
   # shellcheck disable=SC2016
   ask times 5 1048576 sh -c 'stat -c "%Y %n" /var/cache/libdnf5/*/repodata/*; true'
   # shellcheck disable=SC2086
-  ask all 30 4194304 $modest dnf5 $quiet check-upgrade --json
+  ask all 30 4194304 $who dnf5 $quiet check-upgrade --json
   # shellcheck disable=SC2086
-  ask security 30 4194304 $modest dnf5 $quiet check-upgrade --security --json
+  ask security 30 4194304 $who dnf5 $quiet check-upgrade --security --json
   # shellcheck disable=SC2086
   ask installed 20 4194304 $modest rpm -qa --qf '%{NAME} %{ARCH} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n'
 elif has dnf; then

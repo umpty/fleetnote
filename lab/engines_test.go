@@ -11,6 +11,7 @@ func TestEngines(t *testing.T) {
 	m := start(t)
 
 	m.truth(t, "systemctl is-system-running --wait > /dev/null || true")
+	m.greet(t)
 
 	if m.truth(t, "command -v apt-get || true") != "" {
 		m.install(t, "docker.io")
