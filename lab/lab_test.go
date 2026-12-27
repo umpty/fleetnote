@@ -82,7 +82,7 @@ func start(t *testing.T, arguments ...string) machine {
 		"--volume", "/closed/disk",
 	}, arguments...)
 	id := shell(t, "docker", append(arguments, name)...)
-	t.Cleanup(func() { shell(t, "docker", "rm", "--force", id) })
+	t.Cleanup(func() { shell(t, "docker", "rm", "--force", "--volumes", id) })
 
 	made := machine{id: id, folder: t.TempDir()}
 	// A layer of an image keeps no change of the times only, which is all that apt leaves on a list that is the same.
