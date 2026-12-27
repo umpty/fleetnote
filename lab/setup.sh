@@ -69,7 +69,9 @@ else
   printf "$match\n" >> "$settings"
 fi
 
-mkdir -p /closed/disk
+mkdir -p /closed/disk /closed/home/.ssh
+useradd -M -d /closed/home -s /bin/sh hidden
+awk 'NR == 1' ~carl/.ssh/authorized_keys > /closed/home/.ssh/authorized_keys
 chmod 700 /closed
 
 mkdir -p ~grouped/.ssh

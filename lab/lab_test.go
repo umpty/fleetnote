@@ -431,7 +431,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 	}
 
 	if !one.Login.Root {
-		if found["root"].Keys != nil || found["carl"].Keys != nil || found["boss"].Password != "" || one.SSH != nil {
+		if found["root"].Keys != nil || found["carl"].Keys != nil || found["hidden"].Keys != nil || found["boss"].Password != "" || one.SSH != nil {
 			t.Errorf("an ordinary user knows too much: %+v, %+v", one.Users, one.SSH)
 		}
 
@@ -446,7 +446,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 		t.Errorf("keys of nobody = %+v, %q", keys, whys(one))
 	}
 
-	same(t, "number of keys", len(found["carl"].Keys), 201)
+	same(t, "number of keys", []int{len(found["carl"].Keys), len(found["hidden"].Keys)}, []int{201, 1})
 
 	for _, name := range []string{"boss", "ruled", "grouped", "carl", "dora", "erin", "numbered", "ops"} {
 		// sudo itself tells what a user may do.

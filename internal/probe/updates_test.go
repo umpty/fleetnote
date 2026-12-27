@@ -179,6 +179,7 @@ https://a.example/main
 @> list
 busybox-binsh-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [upgradable from: busybox-binsh-1.38.0-r9]
 odd aarch64 {x} (y) [upgradable from: odd-1]
+ [upgradable from: nothing]
 noise
 `,
 			`{"manager":"apk","listed_at":"2026-12-25T12:05:34Z","security_known":false,"missing":[],"waiting":[` +

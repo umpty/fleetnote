@@ -51,6 +51,7 @@ https://a.example/main
 @> list
 WARNING: opening from cache https://a.example/main: No such file or directory
 busybox-binsh-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [upgradable from: busybox-binsh-1.38.0-r9]
+ [upgradable from: nothing]
 @. 0 4194304
 @= updates
 @. 0 0
