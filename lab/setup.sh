@@ -34,7 +34,7 @@ useradd -m -s "$(command -v nologin || echo /sbin/nologin)" robot
 echo 'boss:a long password for a test' | chpasswd
 usermod -p '*' ops
 usermod -p '*' ruled
-chage -E 2020-01-01 gone
+usermod -e 2020-01-01 gone
 echo 'ruled ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ruled
 chmod 440 /etc/sudoers.d/ruled
 
@@ -77,6 +77,8 @@ if [ -d /etc/systemd/system ]; then
   printf '[Service]\nType=oneshot\nExecStart=/bin/true\n' > restic.service
   printf '[Timer]\nOnCalendar=*-*-* 03:04:05\nPersistent=yes\n[Install]\nWantedBy=timers.target\n' > restic.timer
   printf '[Timer]\nOnBootSec=50h\nUnit=restic.service\n[Install]\nWantedBy=timers.target\n' > later.timer
+  # There is no terminal for these in a container, so they fail some time after the start.
+  systemctl mask getty@tty1.service console-getty.service
   systemctl enable restic.timer later.timer nginx
   systemctl enable ssh 2> /dev/null || systemctl enable sshd
   printf '#!/bin/sh\nexec /sbin/init\n' > /start
