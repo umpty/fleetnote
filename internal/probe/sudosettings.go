@@ -162,8 +162,8 @@ func (d *defaults) has(name string) bool {
 type ways struct {
 	// password is the user whose password is asked for, and empty for that of the user who asks.
 	password string
-	// free says that none is asked for.
-	free bool
+	// free says that none is asked for unless a rule says otherwise, and exempt that no rule can ask for one.
+	free, exempt bool
 	// become is the user that somebody becomes without naming one.
 	become string
 	doubts []string
@@ -187,19 +187,20 @@ func (l *ruleList) ways(one *person) ways {
 		}
 	}
 
-	authenticate, known := set.flags["authenticate"]
-	found.free = known && !authenticate
+	asks, known := set.flags[authenticate]
+	found.free = known && !asks
 	found.become = set.names[runasDefault]
 	found.password = set.password()
 
 	if exempt := set.names[exemptGroup]; exempt != "" && one.is(&member{Group: exempt}) == certainly {
-		found.free = true
+		found.exempt = true
 	}
 
 	return found
 }
 
 const (
+	authenticate = "authenticate"
 	runasDefault = "runas_default"
 	exemptGroup  = "exempt_group"
 )
@@ -228,7 +229,7 @@ func (s *choices) follow(each *defaults) {
 	for _, option := range each.Options {
 		for name, value := range option {
 			switch text := ""; name {
-			case "rootpw", "runaspw", "targetpw", "authenticate":
+			case "rootpw", "runaspw", "targetpw", authenticate:
 				s.flags[name] = string(value) == "true"
 			case runasDefault, exemptGroup:
 				if json.Unmarshal(value, &text) == nil {
@@ -240,7 +241,7 @@ func (s *choices) follow(each *defaults) {
 }
 
 func (d *defaults) matters() bool {
-	names := []string{"rootpw", "runaspw", "targetpw", "authenticate", runasDefault, exemptGroup}
+	names := []string{"rootpw", "runaspw", "targetpw", authenticate, runasDefault, exemptGroup}
 
 	return slices.ContainsFunc(d.Options, func(option map[string]json.RawMessage) bool {
 		return slices.ContainsFunc(names, func(name string) bool { return option[name] != nil })

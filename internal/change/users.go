@@ -1,6 +1,7 @@
 package change
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/umpty/fleetnote/internal/server"
@@ -19,19 +20,24 @@ func (l *list) users() {
 		func(_ string, before, after []*server.User) { l.user(before[0], after[0]) })
 
 	for i := range after {
-		if one := &after[i]; old.named[one.Name] == nil && one.Admin != "" {
-			l.addf(server.TopicUsers, "%s", power(one))
+		one := &after[i]
+		if old.named[one.Name] != nil {
+			continue
+		}
+
+		for _, way := range one.Admin {
+			l.addf(server.TopicUsers, "%s", power(one.Name, way, "is", "may"))
 		}
 	}
 }
 
-// power tells what the user may do as an administrator.
-func power(one *server.User) string {
-	if strings.HasPrefix(one.Admin, "sudo ") {
-		return one.Name + " may use " + one.Admin
+// power tells about one way of a user to root.
+func power(name, way, is, may string) string {
+	if strings.HasPrefix(way, "sudo ") {
+		return name + " " + may + " use " + way
 	}
 
-	return one.Name + " is an administrator by " + one.Admin
+	return name + " " + is + " an administrator by " + way
 }
 
 func (l *list) user(before, after *server.User) {
@@ -56,18 +62,30 @@ func (l *list) rights(before, after *server.User) {
 		return
 	}
 
-	switch {
-	case before.Admin == after.Admin:
-		if before.Rules != after.Rules && !unread {
-			l.addf(server.TopicUsers, "%s has other rules for sudo", after.Name)
-		}
-	case unread && after.Rules != "":
-		l.addf(server.TopicUsers, "%s, or it was not read the last time", power(after))
-	case after.Admin == "":
-		l.addf(server.TopicUsers, "%s is no longer an administrator", after.Name)
-	default:
-		l.addf(server.TopicUsers, "%s", power(after))
+	added, gone := onlyIn(after.Admin, before.Admin), onlyIn(before.Admin, after.Admin)
+
+	if len(added)+len(gone) == 0 && before.Rules != after.Rules && !unread {
+		l.addf(server.TopicUsers, "%s has other rules for sudo", after.Name)
 	}
+
+	// The rules were read for the first time, and some groups count only without them.
+	doubt := ""
+	if unread && after.Rules != "" {
+		doubt, gone = ", or it was not read the last time", nil
+	}
+
+	for _, way := range added {
+		l.addf(server.TopicUsers, "%s", power(after.Name, way, "is", "may")+doubt)
+	}
+
+	for _, way := range gone {
+		l.addf(server.TopicUsers, "%s", power(after.Name, way, "is no longer", "may no longer"))
+	}
+}
+
+// onlyIn returns what stands in one list and not in the other.
+func onlyIn(list, other []string) []string {
+	return slices.DeleteFunc(slices.Clone(list), func(one string) bool { return slices.Contains(other, one) })
 }
 
 // ways tell what changed for one user, and nothing about passwords when it changed for all of them.

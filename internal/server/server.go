@@ -181,8 +181,8 @@ type User struct {
 	Name  string `json:"name"`
 	ID    uint64 `json:"id"`
 	Shell string `json:"shell"`
-	// Admin is what makes the account an administrator, such as a group.
-	Admin string `json:"admin,omitempty"`
+	// Admin has every way of the account to root, such as a group.
+	Admin []string `json:"admin"`
 	// Rules changes with the rules for sudo that hold for the user.
 	Rules string `json:"rules,omitempty"`
 	// Password is set, locked, none or empty when it is not known.

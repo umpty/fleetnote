@@ -136,6 +136,7 @@ func (r *reader) apt(said map[string]*item) *server.Updates {
 func (r *reader) aptReleases(said map[string]*item, found *server.Updates) int {
 	touched := times(said["times"])
 	missing := missingLists(said)
+	labels := map[string]string{}
 	count := 0
 
 	for _, line := range r.rows(said[managerApt], "some sources of packages") {
@@ -147,22 +148,42 @@ func (r *reader) aptReleases(said map[string]*item, found *server.Updates) int {
 		}
 
 		archive, isRelease := strings.CutSuffix(words[name], "InRelease")
+		if isRelease {
+			labels[archive] = suiteIn(words[address])
+		}
 
 		switch at, known := listedAt(touched, archive); {
 		case !isRelease:
 			if missing[words[name]] {
-				found.Missing = append(found.Missing, safe.Line(words[name]))
+				found.Missing = append(found.Missing, archiveOf(labels, words[name], words[address]))
 			}
 		case known:
 			count++
 			found.ListedAt = oldest(found.ListedAt, at)
 		default:
 			count++
-			found.Missing = append(found.Missing, safe.Line(strings.TrimSuffix(archive, "_")))
+			found.Missing = append(found.Missing, labels[archive])
 		}
 	}
 
 	return count
+}
+
+// archiveOf returns the server and the suite of the archive that a list belongs to. apt names the archive first.
+func archiveOf(labels map[string]string, file, address string) string {
+	longest := ""
+
+	for archive := range labels {
+		if strings.HasPrefix(file, archive) && len(archive) > len(longest) {
+			longest = archive
+		}
+	}
+
+	if longest == "" {
+		return hostIn(address)
+	}
+
+	return labels[longest]
 }
 
 // listedAt returns when a list was refreshed, which cannot be after the last time that apt tried.
@@ -297,7 +318,7 @@ func readDnf(found *server.Updates, words []string) {
 	case "advisories 1":
 		found.SecurityKnown = true
 	case "missing 2":
-		found.Missing = append(found.Missing, safe.Line(words[key]))
+		found.Missing = append(found.Missing, repositoryName(words[key]))
 	case "list 3":
 		if at, valid := number64(words[listed]); valid {
 			found.ListedAt = oldest(found.ListedAt, moment(at))
@@ -423,7 +444,7 @@ func (r *reader) dnf5Lists(said map[string]*item, found *server.Updates) bool {
 		if at, known := lists[one.ID]; known {
 			found.ListedAt = oldest(found.ListedAt, at)
 		} else {
-			found.Missing = append(found.Missing, safe.Line(one.ID))
+			found.Missing = append(found.Missing, repositoryName(one.ID))
 		}
 	}
 
@@ -504,18 +525,14 @@ func countRepositories(item *item) int {
 	return count
 }
 
-// repositoryIn finds the address in a warning.
+// repositoryIn finds the address in a warning, or the folder.
 func repositoryIn(line string) string {
 	for word := range strings.FieldsSeq(line) {
-		if strings.Contains(word, "/") {
-			// A name and a password for the repository can be a part of its address.
-			if scheme, rest, isAddress := strings.Cut(word, "://"); isAddress {
-				rest, _, _ = strings.Cut(rest, "?")
-				place, file, _ := strings.Cut(rest, "/")
-				word = scheme + "://" + place[strings.LastIndex(place, "@")+1:] + "/" + file
-			}
-
-			return safe.Line(strings.TrimSuffix(strings.TrimSuffix(word, ":"), "/APKINDEX.tar.gz"))
+		switch word = strings.TrimSuffix(word, ":"); {
+		case strings.Contains(word, "://"):
+			return hostIn(word)
+		case strings.HasPrefix(word, "/"):
+			return safe.Line(strings.TrimSuffix(word, "/APKINDEX.tar.gz"))
 		}
 	}
 
@@ -589,7 +606,7 @@ func pacmanLists(said map[string]*item, found *server.Updates) {
 
 		switch {
 		case !known:
-			found.Missing = append(found.Missing, safe.Line(name))
+			found.Missing = append(found.Missing, repositoryName(name))
 		case name == "core" || name == "extra":
 			official = oldest(official, at)
 		default:

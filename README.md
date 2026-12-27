@@ -103,7 +103,7 @@ Every Monday from cron, with a mail only when a server could not be read. cron h
 
 What could not be read is named, and never counted as none. That goes for a part as well: a list of packages that is missing, a crontab that is closed, a port that gives no answer.
 
-Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, firewalls, file systems on the network, containers that neither Docker nor Podman made, and the accounts of a directory such as LDAP. Named and not read are rules for `doas`, netgroups, keys that a program hands out, logins with Kerberos or signed keys, other SSH servers than OpenSSH, settings that hold for some addresses only, and settings of certificates with a variable in them.
+Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, firewalls, file systems on the network, containers that neither Docker nor Podman made, rules of polkit, and the accounts of a directory such as LDAP. Named and not read are rules for `doas`, netgroups, keys that a program hands out, logins with Kerberos or signed keys, other SSH servers than OpenSSH, settings that hold for some addresses or ports only, keys in a path with a space, and settings of certificates with a variable in them.
 
 The settings of nginx are tested with nginx running. Those of Apache, HAProxy, Caddy, Postfix and Dovecot are tested as files in the forms that their manuals show.
 
@@ -113,9 +113,9 @@ Updates are read with apt, dnf, apk and pacman. Every other Linux is read withou
 
 ### What it does on a server
 
-It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and starts no service: Docker is left alone when it does not run, and so is a port where systemd, inetd or their kind wait to start one. The lab compares every file, process and service of a server before and after a run.
+It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and leaves alone what would start by a question: Docker when it does not run, and a port where systemd, inetd or their kind wait to start a service. The lab compares every file, process and service of a server before and after a run.
 
-Two things remain. The login is recorded like any other. And the certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. As root, `rpm` touches its lock files where its database is closed to others. And where a file system over the network hangs, a question to it stays until it answers.
+Three things remain. The login is recorded like any other. And the certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. When one of these passes the connection on to a port where systemd waits, the service there starts, as it does for everybody who connects. As root, `rpm` touches its lock files where its database is closed to others. And where a file system over the network hangs, a question to it stays until it answers.
 
 A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and whatever it answers, the report about the others is made.
 

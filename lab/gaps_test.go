@@ -148,6 +148,10 @@ func gaps(t *testing.T, m machine) {
 			t.Errorf("%s the list is of %v instead of %v", when, one.Updates.ListedAt, listed.ListedAt)
 		}
 
+		if text, err := json.Marshal(one); err != nil || strings.Contains(string(text), "very-secret") {
+			t.Errorf("%s a secret is in the report: %s", when, text)
+		}
+
 		if text, _ := m.fleetnote("root").Output(); strings.Contains(string(text), "none waiting") || !strings.Contains(string(text), "missing, so more updates can be waiting") {
 			t.Errorf("%s the report says\n%s", when, text)
 		}
@@ -174,18 +178,18 @@ func gaps(t *testing.T, m machine) {
 			t.Errorf("a refresh that failed made the list one of %+v instead of %v", one.Updates, listed.ListedAt)
 		}
 
-		m.truth(t, "echo 'deb http://nothing.invalid/debian stable main' > /etc/apt/sources.list.d/nothing.list")
+		m.truth(t, "echo 'deb http://nothing.invalid/very-secret-13/debian stable main' > /etc/apt/sources.list.d/nothing.list")
 		m.truth(t, offline)
-		expect("after a source that never answered", "nothing.invalid")
+		expect("after a source that never answered", "nothing.invalid stable")
 		m.truth(t, "rm /etc/apt/sources.list.d/*; rm -f /etc/apt/sources.list")
 		none("without a source")
 	case "dnf":
-		m.truth(t, `printf '[nothing]\nname=nothing\nbaseurl=http://nothing.invalid/\nenabled=1\nskip_if_unavailable=1\ngpgcheck=0\n' > /etc/yum.repos.d/nothing.repo`)
+		m.truth(t, `printf '[nothing.invalid_very-secret-13]\nname=nothing\nbaseurl=http://nothing.invalid/\nenabled=1\nskip_if_unavailable=1\ngpgcheck=0\n' > /etc/yum.repos.d/nothing.repo`)
 		expect("with a repository that may be skipped", "nothing")
 		m.truth(t, "mkdir /tmp/away; mv /etc/yum.repos.d/* /tmp/away")
 		none("without a repository")
 	case "apk":
-		m.truth(t, "echo https://nothing.invalid/main >> /etc/apk/repositories")
+		m.truth(t, "echo https://nothing.invalid/very-secret-13/main >> /etc/apk/repositories")
 		expect("with a repository that never answered", "nothing.invalid")
 		m.truth(t, ": > /etc/apk/repositories; rm -rf /etc/apk/repositories.d")
 		none("without a repository")

@@ -195,8 +195,10 @@ func users(from *server.Server) string {
 func Access(one *server.User) []string {
 	var parts []string
 
-	if one.Admin != "" && one.Admin != one.Name {
-		parts = append(parts, one.Admin)
+	for _, way := range one.Admin {
+		if way != one.Name {
+			parts = append(parts, way)
+		}
 	}
 
 	switch {

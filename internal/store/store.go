@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	format     = 2
+	format     = 3
 	secretSize = 32
 	private    = 0o600
 	folderMode = 0o700

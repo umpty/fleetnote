@@ -1,6 +1,7 @@
 package probe_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,14 +104,14 @@ nonsense
 
 	const key = `"fingerprint":"SHA256:rmIJbcH2n6N9oI85lOkUzGtovL/iKfp5vS0B4b3MCUY"`
 
-	equal(t, "users", got.Users, `[{"name":"root","id":0,"shell":"/bin/bash","admin":"root","rules":"#1","password":"set","expired":false,"ssh_password":false,"ssh_key":false,"keys":null},`+
-		`{"name":"carl","id":1000,"shell":"/bin/bash","rules":"#1","password":"locked","expired":true,"ssh_password":false,"ssh_key":false,"keys":[`+
+	equal(t, "users", got.Users, `[{"name":"root","id":0,"shell":"/bin/bash","admin":["root"],"rules":"#1","password":"set","expired":false,"ssh_password":false,"ssh_key":false,"keys":null},`+
+		`{"name":"carl","id":1000,"shell":"/bin/bash","admin":[],"rules":"#1","password":"locked","expired":true,"ssh_password":false,"ssh_key":false,"keys":[`+
 		`{"kind":"ssh-ed25519",`+key+`,"comment":"carl@laptop","limited":false},`+
 		`{"kind":"ssh-ed25519",`+key+`,"comment":"second","limited":true,"digest":"#53"},`+
 		`{"kind":"authority ssh-ed25519",`+key+`,"limited":true,"digest":"#14"}]},`+
-		`{"name":"dora","id":1001,"shell":"/bin/sh","rules":"#1","password":"none","expired":false,"ssh_password":false,"ssh_key":false,"keys":[]},`+
-		`{"name":"eve","id":1002,"shell":"/bin/zsh","rules":"#1","password":"set","expired":true,"ssh_password":false,"ssh_key":false,"keys":null},`+
-		`{"name":"fred","id":1003,"shell":"/bin/sh","admin":"group docker","rules":"#1","password":"locked","expired":false,"ssh_password":false,"ssh_key":false,"keys":null}]`)
+		`{"name":"dora","id":1001,"shell":"/bin/sh","admin":[],"rules":"#1","password":"none","expired":false,"ssh_password":false,"ssh_key":false,"keys":[]},`+
+		`{"name":"eve","id":1002,"shell":"/bin/zsh","admin":[],"rules":"#1","password":"set","expired":true,"ssh_password":false,"ssh_key":false,"keys":null},`+
+		`{"name":"fred","id":1003,"shell":"/bin/sh","admin":["group docker"],"rules":"#1","password":"locked","expired":false,"ssh_password":false,"ssh_key":false,"keys":null}]`)
 	equal(t, "ssh", got.SSH, `{"passwords":false,"root":"prohibit-password","limits":[]}`)
 	expectUnread(t, got, "keys of fred: it is not a file", "keys of eve: it was refused, also to root")
 }
@@ -119,7 +120,7 @@ func admins(one *server.Server) string {
 	found := make([]string, 0, len(one.Users))
 	for i := range one.Users {
 		user := &one.Users[i]
-		found = append(found, user.Name+"="+user.Admin)
+		found = append(found, user.Name+"="+strings.Join(user.Admin, ", "))
 	}
 
 	return strings.Join(found, " ")
@@ -141,7 +142,7 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 		{"a number", rule(`{"userid":1001}`, everywhere, everything), "root=root carl= dora=sudo eve= fred=group docker"},
 		{"a group", rule(`{"usergroup":"sudo"}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=group docker"},
 		{"a number of a group", rule(`{"usergid":1001}`, everywhere, everything), "root=root carl= dora=sudo eve= fred=group docker"},
-		{"all but one", rule(`{"username":"ALL"},{"username":"dora","negated":true}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=sudo"},
+		{"all but one", rule(`{"username":"ALL"},{"username":"dora","negated":true}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=sudo, group docker"},
 		{"another host", rule(`{"username":"carl"}`, `{"hostname":"other"}`, everything), onlyDocker},
 		{"this host", rule(`{"username":"carl"}`, `{"hostname":"LAB"}`, everything), onlyCarl},
 		{
@@ -178,7 +179,7 @@ func TestSaysWhenSudoAsksForThePasswordOfRoot(t *testing.T) {
 	got := read(t, rootHead+people+"\n@> passwords\nroot:set:\n\n@> sudoers\n"+`{"Defaults":[{"Options":[{"env_reset":true}]},{"Options":[{"targetpw":true}]}],
 "User_Specs":[{"User_List":[{"username":"ALL"}],"Host_List":[{"hostname":"ALL"}],"Cmnd_Specs":[{"Commands":[{"command":"ALL"}]}]}]}
 `+become+settingsOfSSH+everybody()+tail)
-	if admin := got.Users[1].Admin; admin != "sudo with the password of root" {
+	if admin := strings.Join(got.Users[1].Admin, ", "); admin != "sudo with the password of root" {
 		t.Errorf("carl is an administrator by %q", admin)
 	}
 }
@@ -247,7 +248,7 @@ func TestSaysWhatAnOrdinaryUserCannotSee(t *testing.T) {
 		closed.String()+"\n@> keys carl\n@. 46\n"+tail)
 	equal(t, "ssh", got.SSH, null)
 
-	if carl := got.Users[1]; carl.Keys != nil || carl.Admin != "group sudo" {
+	if carl := got.Users[1]; carl.Keys != nil || !slices.Equal(carl.Admin, []string{"group sudo"}) {
 		t.Errorf("carl = %+v, want the group sudo and keys that are not known", carl)
 	}
 

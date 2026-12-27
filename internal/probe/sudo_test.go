@@ -16,8 +16,12 @@ const (
 )
 
 const (
-	notHere  = "all rules for sudo of carl: whether a rule holds on this server is not known"
-	onlyCarl = "root=root carl=sudo dora= eve= fred=group docker"
+	asksAgain  = `{"authenticate":true}`
+	oneCommand = `{"command":"/bin/id"}`
+	anEditor   = `{"command":"sudoedit"}`
+	ofTarget   = `{"Options":[{"targetpw":true}]}`
+	notHere    = "all rules for sudo of carl: whether a rule holds on this server is not known"
+	onlyCarl   = "root=root carl=sudo dora= eve= fred=group docker"
 )
 
 // ruled returns an answer with these rules, settings, and settings for the user that somebody becomes.
@@ -89,8 +93,8 @@ func TestKnowsForWhomARuleIs(t *testing.T) {
 	for _, test := range []struct{ users, admins, unread string }{
 		{`{"username":"CARL"}`, onlyCarl, ""},
 		{`{"usergroup":"SUDO"}`, "root=root carl=sudo dora= eve=sudo fred=group docker", ""},
-		{`{"usergid":999}`, "root=root carl= dora= eve= fred=sudo", ""},
-		{`{"username":"ALL"},{"usergroup":"sudo","negated":true}`, "root=root carl= dora=sudo eve= fred=sudo", ""},
+		{`{"usergid":999}`, "root=root carl= dora= eve= fred=sudo, group docker", ""},
+		{`{"username":"ALL"},{"usergroup":"sudo","negated":true}`, "root=root carl= dora=sudo eve= fred=sudo, group docker", ""},
 		{`{"netgroup":"admins"}`, onlyDocker, "all rules for sudo of root, carl, dora, eve, fred" + doubt},
 		{`{"nonunixgroup":"admins"},{"username":"carl"}`, onlyCarl, "all rules for sudo of root, dora, eve, fred" + doubt},
 	} {
@@ -129,7 +133,7 @@ func TestResolvesNamesInTheRules(t *testing.T) {
 		{`{"useralias":"ALLOWED"}`, thisHost, becomeRoot, `{"cmndalias":"SHELLS"}`, partly},
 		{`{"username":"ALL"},{"useralias":"CREW","negated":true}`, thisHost, becomeRoot, everything, ""},
 		{crew, `{"hostalias":"HERE","negated":true}`, becomeRoot, everything, ""},
-		{crew, thisHost, `{"runasalias":"BOSS","negated":true}`, `{"command":"/bin/id"}`, partly},
+		{crew, thisHost, `{"runasalias":"BOSS","negated":true}`, oneCommand, partly},
 		{`{"useralias":"CARL"}`, `{"hostalias":"LAB"}`, `{"runasalias":"root"}`, everything, viaSudo},
 		{crew, thisHost, becomeRoot, `{"cmndalias":"NONE"}`, ""},
 		{`{"useralias":"ROUND"}`, thisHost, becomeRoot, everything, ""},
@@ -137,11 +141,15 @@ func TestResolvesNamesInTheRules(t *testing.T) {
 		rule := `{"User_List":[` + test.users + `],"Host_List":[` + test.hosts + `],"Cmnd_Specs":[{"runasusers":[` + test.become + `],"Commands":[` + test.commands + `]}]}`
 
 		got := read(t, ruled(rule, names, ""))
-		if got.Users[1].Admin != test.admin {
+		if strings.Join(got.Users[1].Admin, ", ") != test.admin {
 			t.Errorf("%s makes carl %q, want %q", rule, got.Users[1].Admin, test.admin)
 		}
 
-		expectUnread(t, got)
+		if strings.Contains(test.commands, "NONE") {
+			expectUnread(t, got, "all rules for sudo of carl: the word NONE in a rule is not understood")
+		} else {
+			expectUnread(t, got)
+		}
 	}
 
 	rules := func(shell string) string {
@@ -149,6 +157,80 @@ func TestResolvesNamesInTheRules(t *testing.T) {
 	}
 	if rules("/bin/sh") == rules("/bin/bash") {
 		t.Error("another command behind a name is no change")
+	}
+}
+
+// Nothing in a rule is passed over in silence: it gives a right, or it is named.
+func TestNamesWhatItDoesNotUnderstandInARule(t *testing.T) {
+	t.Parallel()
+
+	const (
+		of      = "all rules for sudo of carl: "
+		strange = of + "a word in a rule is not understood"
+		edits   = "sudo to edit every file"
+	)
+
+	for _, test := range []struct{ commands, options, defaults, admin, unread string }{
+		{anEditor, "", "", edits, ""},
+		{`{"command":"sudoedit"},{"command":"/bin/id"}`, "", "", edits + ", " + partly, ""},
+		{anEditor, asksAgain, `{"Options":[{"targetpw":true},{"exempt_group":"docker"}]}`, edits + " with the password of root", ""},
+		{anEditor, asksAgain, `{"Options":[{"targetpw":true},{"exempt_group":"sudo"}]}`, edits, ""},
+		{`{"command":"sudoedit /etc/motd"}`, "", "", partly, ""},
+		{anEditor, "", ofTarget, edits + " with the password of root", ""},
+		{anEditor, `{"authenticate":false}`, ofTarget, edits, ""},
+		{`{"command":"sudoedit"},{"command":"sudoedit","negated":true}`, "", "", "", ""},
+		{`{"command":"ALL"},{"command":"sudoedit","negated":true}`, "", "", viaSudo, ""},
+		{`{"command":"sudoedit"},{"command":"ALL","negated":true}`, "", "", "", ""},
+		{`{"command":"list"}`, "", "", "", ""},
+		{`{"command":"^.*$"}`, "", "", partly, of + "a pattern in a rule can be for every command"},
+		{`{"command":"ALL","sha256":"abc"}`, "", "", partly, ""},
+		{`{"cmndalias":"GONE"}`, "", "", "", of + "the word GONE in a rule is not understood"},
+		{`{"command":"very secret"}`, "", "", "", strange},
+		{`{"something":"new"}`, "", "", "", strange},
+		{`{"something":"new"},{"command":"ALL"}`, "", "", viaSudo, strange},
+		{oneCommand, `{"runchroot":"/srv"},{"noexec":true}`, "", partly, ""},
+		{oneCommand, `{"brandnew":true}`, "", partly, of + "the word brandnew in a rule is not understood"},
+		{`7`, "", "", "", of + "a rule makes no sense"},
+	} {
+		rule := `{` + carlOnly + `,` + everywhere + `,"Cmnd_Specs":[{"runasusers":[{"username":"root"}],"Options":[` + test.options + `],"Commands":[` + test.commands + `]}]}`
+
+		got := read(t, ruled(rule, test.defaults, ""))
+		if admin := strings.Join(got.Users[1].Admin, ", "); admin != test.admin {
+			t.Errorf("%s makes carl %q, want %q", rule, admin, test.admin)
+		}
+
+		if test.unread == "" {
+			expectUnread(t, got)
+		} else {
+			expectUnread(t, got, test.unread)
+		}
+	}
+}
+
+func TestAsksThePasswordOfTheLastRule(t *testing.T) {
+	t.Parallel()
+
+	rule := func(option string) string {
+		return `{` + carlOnly + `,` + everywhere + `,"Cmnd_Specs":[{"runasusers":[{"username":"root"}],"Options":[` + option + `],"Commands":[` + anEditor + `]}]}`
+	}
+
+	for rules, want := range map[string]string{
+		rule(`{"authenticate":false}`) + "," + rule(""): "sudo to edit every file with the password of root",
+		rule("") + "," + rule(`{"authenticate":false}`): "sudo to edit every file",
+	} {
+		if admin := read(t, ruled(rules, ofTarget, "")).Users[1].Admin; strings.Join(admin, ", ") != want {
+			t.Errorf("carl is an administrator by %q, want %q", admin, want)
+		}
+	}
+}
+
+func TestShowsEveryWayToRoot(t *testing.T) {
+	t.Parallel()
+
+	// fred is in the group docker, and the rule is one of no weight.
+	got := read(t, ruled(`{"User_List":[{"username":"fred"}],`+everywhere+`,"Cmnd_Specs":[{"runasusers":[{"username":"root"}],"Commands":[{"command":"/usr/bin/uptime"}]}]}`, "", ""))
+	if want := "root=root carl= dora= eve= fred=sudo for some commands, group docker"; admins(got) != want {
+		t.Errorf("administrators are %s\nwant %s", admins(got), want)
 	}
 }
 
@@ -172,6 +254,8 @@ func TestFollowsTheRulesInTheirOrder(t *testing.T) {
 		{"one taken back", specs(one + "," + `{"runasusers":[{"username":"ALL"}],"Commands":[{"command":"/bin/id","negated":true}]}`), "", ""},
 		{"one taken back for root", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"userid":0}],"Commands":[{"command":"ALL","negated":true}]}`), "", ""},
 		{"one taken back for another", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"web"}],"Commands":[{"command":"ALL","negated":true}]}`), "", partly},
+		{"taken back from all but root", specs(`{"runasusers":[{"username":"web"}],"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"ALL"},{"username":"root","negated":true}],"Commands":[{"command":"ALL","negated":true}]}`), "", ""},
+		{"left for root", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"ALL"},{"username":"root","negated":true}],"Commands":[{"command":"ALL","negated":true}]}`), "", partly},
 		{"left for a group", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"docker"}],"Commands":[{"command":"ALL"}]}` + "," + nothing), "", partly},
 		{"a group of the user", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"sudo"}],"Commands":[{"command":"ALL"}]}`), "", ""},
 		{"a group more than those of the user", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"sudo"},{"usergroup":"docker"}],"Commands":[{"command":"ALL"}]}`), "", partly},
@@ -213,7 +297,7 @@ func TestKnowsWhosePasswordSudoAsksFor(t *testing.T) {
 	const free = `{"authenticate":false}`
 
 	for _, test := range []struct{ name, options, defaults, become, admin string }{
-		{"for all", "", `{"Options":[{"targetpw":true}]}`, "", asRoot},
+		{"for all", "", ofTarget, "", asRoot},
 		{"for this user", "", `{"Binding":[{"username":"carl"}],"Options":[{"rootpw":true}]}`, "", asRoot},
 		{"for another user", "", `{"Binding":[{"username":"dora"}],"Options":[{"targetpw":true}]}`, "", viaSudo},
 		{"for a group", "", `{"Binding":[{"usergroup":"sudo"}],"Options":[{"targetpw":true}]}`, "", asRoot},
@@ -224,9 +308,9 @@ func TestKnowsWhosePasswordSudoAsksFor(t *testing.T) {
 		{"as root", "", "", `{"Binding":[{"username":"root"}],"Options":[{"targetpw":true}]}`, asRoot},
 		{"as another", "", "", `{"Binding":[{"username":"carl"}],"Options":[{"targetpw":true}]}`, viaSudo},
 		{"taken back", "", `{"Options":[{"targetpw":true}]},{"Binding":[{"username":"carl"}],"Options":[{"targetpw":false}]}`, "", viaSudo},
-		{"without a password", free, `{"Options":[{"targetpw":true}]}`, "", viaSudo},
+		{"without a password", free, ofTarget, "", viaSudo},
 		{"without a password by a setting", "", `{"Options":[{"targetpw":true},` + free + `]}`, "", viaSudo},
-		{"with a password after all", `{"authenticate":true}`, `{"Options":[{"targetpw":true},` + free + `]}`, "", asRoot},
+		{"with a password after all", asksAgain, `{"Options":[{"targetpw":true},` + free + `]}`, "", asRoot},
 		{"of a group that is let off", "", `{"Options":[{"targetpw":true},{"exempt_group":"sudo"}]}`, "", viaSudo},
 		{"of the one to become", "", `{"Options":[{"runaspw":true}]}`, "", asRoot},
 	} {
@@ -247,7 +331,7 @@ func TestKnowsWhosePasswordSudoAsksFor(t *testing.T) {
 	got := read(t, ruled(rule(""), `{"Binding":[{"netgroup":"x"}],"Options":[{"targetpw":true}]},{"Binding":[{"netgroup":"x"}],"Options":[{"lecture":true}]}`, ""))
 	expectUnread(t, got, "all rules for sudo of root, carl, dora, eve, fred: whether a setting of sudo holds is not known")
 
-	first, second := read(t, ruled(rule(""), "", "")), read(t, ruled(rule(""), `{"Options":[{"targetpw":true}]}`, ""))
+	first, second := read(t, ruled(rule(""), "", "")), read(t, ruled(rule(""), ofTarget, ""))
 	if first.Users[1].Rules == second.Users[1].Rules {
 		t.Error("another password leaves the digest of the rules as it was")
 	}

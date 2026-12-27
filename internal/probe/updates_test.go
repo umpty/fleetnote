@@ -80,14 +80,14 @@ func TestNamesTheListsThatAreMissing(t *testing.T) {
 		{
 			"a source of apt", apt(debianRelease+securityRelease+debianPackages, debianTime, debianFiles, "", ""),
 			`{"manager":"apt","listed_at":"2026-12-25T12:00:00Z","security_known":true,` +
-				`"missing":["security.debian.org_dists_bookworm-security"],` + nothing,
-			[]string{"list of packages security.debian.org_dists_bookworm-security: the server does not have it"},
+				`"missing":["security.debian.org bookworm-security"],` + nothing,
+			[]string{"list of packages security.debian.org bookworm-security: the server does not have it"},
 		},
 		{
 			"the packages of a source", apt(debianRelease+debianPackages, debianTime, "deb.debian.org_debian_dists_bookworm_InRelease\n", "", ""),
 			`{"manager":"apt","listed_at":"2026-12-25T12:00:00Z","security_known":true,` +
-				`"missing":["deb.debian.org_debian_dists_bookworm_main_binary-arm64_Packages"],` + nothing,
-			[]string{"list of packages deb.debian.org_debian_dists_bookworm_main_binary-arm64_Packages: the server does not have it"},
+				`"missing":["deb.debian.org bookworm"],` + nothing,
+			[]string{"list of packages deb.debian.org bookworm: the server does not have it"},
 		},
 		{
 			"a repository of dnf", head + "\n@= updates\n\n@> dnf\nlist baseos 1798200334\nmissing appstream\nwhole\n" + tail,
@@ -104,8 +104,8 @@ func TestNamesTheListsThatAreMissing(t *testing.T) {
 			"a repository of apk", head + "\n@= updates\n\n@> apk\nhttps://a.example/main\n# https://no.example\nhttps://a.example/community\n\n@> times\n" +
 				"1798200334 /etc/apk/cache/APKINDEX.1.tar.gz\n1700000000 /etc/apk/cache/APKINDEX.old.tar.gz\n\n@> list\n" +
 				"WARNING: opening from cache https://me:secret@a.example/community/x86_64/APKINDEX.tar.gz: No such file or directory\n" + tail,
-			`{"manager":"apk","listed_at":"2026-12-25T12:05:34Z","security_known":false,"missing":["https://a.example/community/x86_64"],` + nothing,
-			[]string{"list of packages https://a.example/community/x86_64: the server does not have it"},
+			`{"manager":"apk","listed_at":"2026-12-25T12:05:34Z","security_known":false,"missing":["a.example"],` + nothing,
+			[]string{"list of packages a.example: the server does not have it"},
 		},
 		{
 			"a repository of pacman", head + "\n@= updates\n\n@> pacman\ncore\nextra\nmine\n\n@> times\n1798200334 /var/lib/pacman/sync/core.db\n" +

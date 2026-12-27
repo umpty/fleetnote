@@ -26,6 +26,8 @@ groupadd staff 2> /dev/null; groupadd night
 for name in gus finn hugo iris jan; do useradd -m -s /bin/sh "$name"; echo "$name:$name-word" | chpasswd; done
 echo 'root:root-word' | chpasswd
 usermod -aG staff finn; usermod -aG staff,night hugo; usermod -aG night iris
+getent group docker > /dev/null || groupadd docker; usermod -aG docker jan
+echo text > /etc/editable; echo text > /etc/unnamed
 for name in barred late empty; do useradd -m -s /bin/sh "$name"; echo "$name:$name-word" | chpasswd; done
 usermod -L barred
 usermod -e 2020-01-01 late
@@ -59,7 +61,7 @@ func (d dice) rules(address string) string {
 	var file strings.Builder
 
 	file.WriteString("Defaults !lecture, passwd_tries=1\nUser_Alias CREW = gus, %night\nHost_Alias FARM = web1-*, 10.0.0.0/8, !lab\n" +
-		"Host_Alias HERE = la?\nRunas_Alias BOSS = root\nCmnd_Alias SHELLS = /usr/bin/tac, /usr/bin/wc\nroot ALL=(ALL:ALL) ALL\n")
+		"Host_Alias HERE = la?\nRunas_Alias BOSS = root\nCmnd_Alias SHELLS = /usr/bin/tac, /usr/bin/wc\nCmnd_Alias EDIT = sudoedit\nroot ALL=(ALL:ALL) ALL\n")
 
 	flags := []string{"targetpw", "rootpw", "runaspw", "!targetpw", "!rootpw", "!authenticate", "authenticate", "runas_default=jan", "exempt_group=staff", "insults"}
 	for range d.IntN(4) {
@@ -69,7 +71,7 @@ func (d dice) rules(address string) string {
 	hosts := []string{"ALL", "ALL", "ALL", "lab", "LAB", "la*", "web1-*", "!lab", "FARM", "HERE", address, address + "/8", "10.255.0.0/16", "192.0.2.0/255.255.255.0", "?ab"}
 	users := []string{"gus", "finn", "hugo", "iris", "FINN", "%staff", "%night", "#" + "ID", "CREW", "ALL", "!hugo", "!%night"}
 	become := []string{"", "", "(ALL)", "(ALL:ALL)", "(root)", "(jan)", "(ALL,!root)", "(#0)", "(BOSS)", "(%staff)", "(:staff)", "(root,jan)"}
-	what := []string{"ALL", "ALL", "ALL", "!ALL", "/usr/bin/tac", "ALL, !/usr/bin/tac", "SHELLS", "!SHELLS"}
+	what := []string{"ALL", "ALL", "ALL", "!ALL", "/usr/bin/tac", "ALL, !/usr/bin/tac", "SHELLS", "!SHELLS", "sudoedit", "EDIT", "!sudoedit", "ALL, !sudoedit", "/usr/bin/wc, EDIT", "sudoedit /etc/editable"}
 
 	for range 2 + d.IntN(6) {
 		fmt.Fprintf(&file, "%s %s=%s %s%s\n", strings.Join(d.some(3, users...), ","), strings.Join(d.some(2, hosts...), ","),
@@ -107,7 +109,7 @@ func (d dice) settings() (first, second string) {
 		main.WriteString(line() + "\n")
 	}
 
-	matches := []string{"User gus", "User hugo,iris", "Group staff", "User *,!finn", "Address 203.0.113.0/24", "User gus Address 203.0.113.0/24", "All", "Group night User iris"}
+	matches := []string{"User gus", "User hugo,iris", "Group staff", "User *,!finn", "Address 203.0.113.0/24", "User gus Address 203.0.113.0/24", "All", "Group night User iris", "LocalPort 7", "LocalAddress 203.0.113.9"}
 
 	for _, file := range []*strings.Builder{&main, &more} {
 		for range d.IntN(4) {
@@ -122,20 +124,21 @@ func put(path, text string) string {
 	return "echo " + base64.StdEncoding.EncodeToString([]byte(text)) + " | base64 -d > " + path + "\n"
 }
 
-// askSudo tries what each user may do, and prints "NAME none|some|USER", with the one whose password it takes to become
+// askSudo tries what each user may do, and prints "NAME none|some|USER|edit USER", with the one whose password it takes to become
 // root. Only a real run tells: what sudo lists for another user differs from it.
 const askSudo = `
 become() {
-  if su "$name" -s /bin/sh -c "sudo -k; sudo -n $* /dev/null" > /dev/null 2>&1; then echo free; return; fi
+  if su "$name" -s /bin/sh -c "sudo -k; SUDO_EDITOR=true sudo -n $*" > /dev/null 2>&1; then echo free; return; fi
   for whose in "$name" root jan "$2"; do
-    if echo "$whose-word" | su "$name" -s /bin/sh -c "sudo -k; sudo -S -p '' $* /dev/null" > /dev/null 2>&1; then echo "$whose"; return; fi
+    if echo "$whose-word" | su "$name" -s /bin/sh -c "sudo -k; SUDO_EDITOR=true sudo -S -p '' $*" > /dev/null 2>&1; then echo "$whose"; return; fi
   done
   return 1
 }
 ask() {
   name=$1
-  if become -u root /usr/bin/nl; then return; fi
-  for command in /usr/bin/nl /usr/bin/tac /usr/bin/wc; do
+  if become -u root /usr/bin/nl /dev/null; then return; fi
+  if whose=$(become -u root -e /etc/unnamed); then echo "edit $whose"; return; fi
+  for command in "/usr/bin/nl /dev/null" "/usr/bin/tac /dev/null" "/usr/bin/wc /dev/null" "-e /etc/editable"; do
     for whom in "-u root" "-u jan" "-u finn" "-u hugo" "-g staff" "-g daemon"; do
       # To become oneself, or to take a group that one has, is nothing.
       case "$whom" in "-u $name") continue ;; esac
@@ -204,7 +207,7 @@ func TestAccess(t *testing.T) {
 
 	address := m.truth(t, "ip -o -4 addr show up scope global | awk '{ sub(/\\/.*/, \"\", $4); print $4; exit }'")
 	id := m.truth(t, "id -u iris")
-	penalties := m.truth(t, `if "$(command -v sshd)" -T | grep -qi persourcepenalties; then echo 'PerSourcePenalties no'; fi`)
+	penalties := m.truth(t, `if "$(command -v sshd)" -T -C user=root,host=x,addr=192.0.2.9,laddr=192.0.2.2,lport=22 | grep -qi persourcepenalties; then echo 'PerSourcePenalties no'; fi`)
 
 	compared, doubted := 0, 0
 
@@ -248,7 +251,11 @@ func TestAccess(t *testing.T) {
 			if want, asked := sudo[user.Name]; asked {
 				compared++
 
-				if got := rights(user); got != want && !(want == "free" && got == user.Name) {
+				if slices.Contains(user.Admin, "group docker") != (user.Name == "jan") {
+					wrong = append(wrong, fmt.Sprintf("%s has the ways %q", user.Name, user.Admin))
+				}
+
+				if got := rights(user); got != want && got != strings.Replace(want, "free", user.Name, 1) {
 					wrong = append(wrong, fmt.Sprintf("sudo of %s: got %s (%s), want %s", user.Name, got, user.Admin, want))
 				}
 			}
@@ -278,7 +285,7 @@ func TestAccess(t *testing.T) {
 			}
 		}
 
-		if strings.Contains(first, "/srv/more") && strings.Contains(second, "Address") || strings.Contains(first, "Address") {
+		if strings.Contains(first, "/srv/more") && strings.Contains(second, "203.0.113.0/24") || strings.Contains(first, "203.0.113.0/24") {
 			if !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.Contains(unread.What, "Address 203.0.113.0/24") }) {
 				wrong = append(wrong, "nothing says that some settings are for some addresses")
 			}
@@ -296,20 +303,25 @@ func TestAccess(t *testing.T) {
 	t.Logf("%d answers about users in %d rounds compared, %d logins not told", compared, count, doubted)
 }
 
-// rights puts the answer of this program in the words of askSudo.
+// rights puts the answer of this program about sudo in the words of askSudo.
 func rights(user *server.User) string {
-	whose, isOther := strings.CutPrefix(user.Admin, "sudo with the password of ")
+	for _, way := range user.Admin {
+		what, whose, isOther := strings.Cut(way, " with the password of ")
+		if !isOther {
+			whose = user.Name
+		}
 
-	switch {
-	case isOther:
-		return whose
-	case user.Admin == "sudo":
-		return user.Name
-	case user.Admin == "sudo for some commands":
-		return "some"
-	default:
-		return "none"
+		switch what {
+		case "sudo":
+			return whose
+		case "sudo to edit every file":
+			return "edit " + whose
+		case "sudo for some commands":
+			return "some"
+		}
 	}
+
+	return "none"
 }
 
 func named(one *server.Server, what, name string) bool {
