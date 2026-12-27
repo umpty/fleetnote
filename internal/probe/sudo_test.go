@@ -114,18 +114,25 @@ func TestKnowsForWhomARuleIs(t *testing.T) {
 func TestResolvesNamesInTheRules(t *testing.T) {
 	t.Parallel()
 
+	const (
+		crew       = `{"useralias":"CREW"}`
+		thisHost   = `{"hostname":"lab"}`
+		everything = `{"command":"ALL"}`
+		becomeRoot = `{"username":"root"}`
+	)
+
 	const names = `],"User_Aliases":{"CREW":[{"username":"carl"},{"username":"dora","negated":true}],"ALLOWED":[{"useralias":"CREW"}],"ROUND":[{"useralias":"ROUND"}]},` +
 		`"Host_Aliases":{"HERE":[{"hostname":"la?"}]},"Runas_Aliases":{"BOSS":[{"username":"root"}]},"Command_Aliases":{"SHELLS":[{"command":"/bin/sh"}],"EVERY":[{"command":"ALL"}]},"More":[`
 
 	for _, test := range []struct{ users, hosts, become, commands, admin string }{
-		{`{"useralias":"CREW"}`, `{"hostalias":"HERE"}`, `{"runasalias":"BOSS"}`, `{"cmndalias":"EVERY"}`, viaSudo},
-		{`{"useralias":"ALLOWED"}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"cmndalias":"SHELLS"}`, partly},
-		{`{"username":"ALL"},{"useralias":"CREW","negated":true}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"command":"ALL"}`, ""},
-		{`{"useralias":"CREW"}`, `{"hostalias":"HERE","negated":true}`, `{"username":"root"}`, `{"command":"ALL"}`, ""},
-		{`{"useralias":"CREW"}`, `{"hostname":"lab"}`, `{"runasalias":"BOSS","negated":true}`, `{"command":"/bin/id"}`, partly},
-		{`{"useralias":"CARL"}`, `{"hostalias":"LAB"}`, `{"runasalias":"root"}`, `{"command":"ALL"}`, viaSudo},
-		{`{"useralias":"CREW"}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"cmndalias":"NONE"}`, ""},
-		{`{"useralias":"ROUND"}`, `{"hostname":"lab"}`, `{"username":"root"}`, `{"command":"ALL"}`, ""},
+		{crew, `{"hostalias":"HERE"}`, `{"runasalias":"BOSS"}`, `{"cmndalias":"EVERY"}`, viaSudo},
+		{`{"useralias":"ALLOWED"}`, thisHost, becomeRoot, `{"cmndalias":"SHELLS"}`, partly},
+		{`{"username":"ALL"},{"useralias":"CREW","negated":true}`, thisHost, becomeRoot, everything, ""},
+		{crew, `{"hostalias":"HERE","negated":true}`, becomeRoot, everything, ""},
+		{crew, thisHost, `{"runasalias":"BOSS","negated":true}`, `{"command":"/bin/id"}`, partly},
+		{`{"useralias":"CARL"}`, `{"hostalias":"LAB"}`, `{"runasalias":"root"}`, everything, viaSudo},
+		{crew, thisHost, becomeRoot, `{"cmndalias":"NONE"}`, ""},
+		{`{"useralias":"ROUND"}`, thisHost, becomeRoot, everything, ""},
 	} {
 		rule := `{"User_List":[` + test.users + `],"Host_List":[` + test.hosts + `],"Cmnd_Specs":[{"runasusers":[` + test.become + `],"Commands":[` + test.commands + `]}]}`
 

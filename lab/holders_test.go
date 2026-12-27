@@ -90,7 +90,8 @@ func TestHolders(t *testing.T) {
 	says(t, root, "certificate of port 993", "it took too long")
 
 	for _, port := range []string{"853", "995"} {
-		says(t, ops, "certificate of port "+port, "a connection could start a service behind it")
+		// An old systemd shows an ordinary user that it is the own one that holds the port.
+		says(t, ops, "certificate of port "+port, "service behind it")
 	}
 
 	for _, port := range []string{"636", "8443"} {

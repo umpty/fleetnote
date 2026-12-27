@@ -48,56 +48,6 @@ type member struct {
 	CommandAlias string `json:"cmndalias"`
 }
 
-type aliases struct {
-	Users    map[string][]member `json:"User_Aliases"`
-	Become   map[string][]member `json:"Runas_Aliases"`
-	Hosts    map[string][]member `json:"Host_Aliases"`
-	Commands map[string][]member `json:"Command_Aliases"`
-}
-
-// resolve puts the members of a list in the place of the name that stands for them. A name without a list counts as a
-// plain word, as it does for sudo.
-func (a *aliases) resolve(list []member, deeper int) []member {
-	found := make([]member, 0, len(list))
-
-	for _, one := range list {
-		word, inner, known := a.look(&one)
-		if !known || deeper == 0 || len(found) > mostRows {
-			word.Negated = one.Negated
-			found = append(found, word)
-
-			continue
-		}
-
-		for _, each := range a.resolve(inner, deeper-1) {
-			each.Negated = each.Negated != one.Negated
-			found = append(found, each)
-		}
-	}
-
-	return found
-}
-
-// deepest is how often a name can stand for another one.
-const deepest = 8
-
-func (a *aliases) look(one *member) (word member, inner []member, known bool) {
-	switch {
-	case one.UserAlias != "":
-		word, inner = member{User: &one.UserAlias}, a.Users[one.UserAlias]
-	case one.BecomeAlias != "":
-		word, inner = member{User: &one.BecomeAlias}, a.Become[one.BecomeAlias]
-	case one.HostAlias != "":
-		word, inner = member{Host: one.HostAlias}, a.Hosts[one.HostAlias]
-	case one.CommandAlias != "":
-		word, inner = member{Command: one.CommandAlias}, a.Commands[one.CommandAlias]
-	default:
-		return *one, nil, false
-	}
-
-	return word, inner, inner != nil
-}
-
 // person is an account with all its groups.
 type person struct {
 	*account
@@ -172,33 +122,14 @@ func (r *reader) sudoers(section *section, root person) ruleList {
 		return ruleList{known: r.server.Login.Root}
 	}
 
-	type document struct {
-		aliases
-
-		Specs    []spec     `json:"User_Specs"`
-		Defaults []defaults `json:"Defaults"`
+	rules, readable := r.sudoFile(given)
+	if !readable {
+		return ruleList{}
 	}
 
-	var rules, become document
-
-	for _, part := range []struct {
-		item *item
-		into *document
-	}{{given, &rules}, {section.find("sudoers become"), &become}} {
-		if !r.whole(part.item, sudoTopic) {
-			return ruleList{}
-		}
-
-		// It writes nothing at all when there is nothing of what it was asked for.
-		if strings.TrimSpace(part.item.body) == "" {
-			continue
-		}
-
-		if err := json.Unmarshal([]byte(part.item.body), part.into); err != nil {
-			r.unread(sudoTopic, noSenseReason)
-
-			return ruleList{}
-		}
+	become, readable := r.sudoFile(section.find("sudoers become"))
+	if !readable {
+		return ruleList{}
 	}
 
 	for i := range become.Defaults {
@@ -208,14 +139,7 @@ func (r *reader) sudoers(section *section, root person) ruleList {
 	list := ruleList{
 		known: true, specs: rules.Specs, aliases: rules.aliases, defaults: slices.Concat(rules.Defaults, become.Defaults), host: r.host(section), root: root,
 	}
-	for i := range list.specs {
-		one := &list.specs[i]
-		one.Users, one.Hosts = list.aliases.resolve(one.Users, deepest), list.aliases.resolve(one.Hosts, deepest)
-	}
-
-	for i := range list.defaults {
-		list.defaults[i].For = list.aliases.resolve(list.defaults[i].For, deepest)
-	}
+	list.resolve()
 
 	if r.server.Clock != nil {
 		list.now = r.server.Clock.Server
@@ -224,6 +148,32 @@ func (r *reader) sudoers(section *section, root person) ruleList {
 	list.host.elsewhere = slices.ContainsFunc(list.defaults, func(one defaults) bool { return one.has("fqdn") })
 
 	return list
+}
+
+type sudoFile struct {
+	aliases
+
+	Specs    []spec     `json:"User_Specs"`
+	Defaults []defaults `json:"Defaults"`
+}
+
+func (r *reader) sudoFile(item *item) (file sudoFile, readable bool) {
+	if !r.whole(item, sudoTopic) {
+		return file, false
+	}
+
+	// It writes nothing at all when there is nothing of what it was asked for.
+	if strings.TrimSpace(item.body) == "" {
+		return file, true
+	}
+
+	if err := json.Unmarshal([]byte(item.body), &file); err != nil {
+		r.unread(sudoTopic, noSenseReason)
+
+		return file, false
+	}
+
+	return file, true
 }
 
 // grant is what the rules give one user on this server.
@@ -296,13 +246,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		*part = l.aliases.resolve(*part, deepest)
 	}
 
-	// The rule as it stands has more than is read here, and the one that is read has what its names stand for.
-	var plain bytes.Buffer
-
-	text, err := json.Marshal(rule)
-	if json.Compact(&plain, raw) == nil && err == nil {
-		given.rules = append(given.rules, plain.String()+string(text))
-	}
+	given.rules = append(given.rules, rule.text(raw))
 
 	asRoot := l.asRoot(&rule, given.ways.become)
 	if asRoot == unclear {
@@ -325,6 +269,19 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 			given.give(&rule, as)
 		}
 	}
+}
+
+// text is what tells a rule from another one. As it stands it has more than is read here, and the one that is read has
+// what its names stand for.
+func (c *commands) text(raw json.RawMessage) string {
+	var plain bytes.Buffer
+
+	text, err := json.Marshal(c)
+	if json.Compact(&plain, raw) != nil || err != nil {
+		return string(raw)
+	}
+
+	return plain.String() + string(text)
 }
 
 func (g *grant) give(rule *commands, one permit) {

@@ -84,14 +84,7 @@ func (r *reader) sshdInGeneral(general *item) {
 func (r *reader) sshdFor(section *section, seen *logins, one *person, user *server.User) {
 	answer := section.find("sshd " + one.name)
 	if r.server.SSH == nil || answer.fault() != "" || answer.text() == "" {
-		// Without a key in the usual place there can still be one elsewhere.
-		if len(user.Keys) == 0 {
-			user.Keys = nil
-		}
-
-		if r.server.SSH != nil {
-			seen.doubt("sshd did not tell", one.name)
-		}
+		r.sshdSilent(seen, one, user)
 
 		return
 	}
@@ -122,6 +115,17 @@ const (
 	wordFile = "file"
 	wordUser = "user"
 )
+
+func (r *reader) sshdSilent(seen *logins, one *person, user *server.User) {
+	// Without a key in the usual place there can still be one elsewhere.
+	if len(user.Keys) == 0 {
+		user.Keys = nil
+	}
+
+	if r.server.SSH != nil {
+		seen.doubt("sshd did not tell", one.name)
+	}
+}
 
 // barred reports whether the password has the mark that also keeps out keys when PAM is not used.
 func barred(section *section, name string) bool {
