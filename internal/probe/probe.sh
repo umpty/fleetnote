@@ -329,6 +329,16 @@ import dnf, dnf.const, dnf.lock, dnf.rpm, dnf.yum.misc
 class Lock:
     def __enter__(self): return self
     def __exit__(self, *_): return False
+# The library writes to the database and to the lists that it reads, unless it has no right to.
+if os.getuid() == 0:
+    needed = []
+    for place in ("/etc/dnf/*", "/etc/dnf/vars/*", "/etc/yum/vars/*", "/etc/yum.repos.d/*", "/var/lib/rpm/*", "/var/cache/dnf/*/repodata/*"):
+        needed += [name for name in glob.glob(place) if os.path.isfile(name)]
+    os.setgroups([]); os.setegid(65534); os.seteuid(65534)
+    try:
+        for name in needed: open(name, "rb").close()
+    except OSError:
+        os.seteuid(0); os.setegid(0)
 dnf.const.LOG_HAWKEY = "null"
 dnf.lock.build_metadata_lock = lambda *_, **__: Lock()
 dnf.yum.misc.getCacheDir = lambda *_, **__: "/var/cache/dnf"
@@ -346,13 +356,6 @@ def primary(repo):
     except Exception: return ""
 # One list that is missing would stop the reading of the others, unless a setting says to skip it.
 for name in wanted: base.repos[name].skip_if_unavailable = True
-# The library writes a note on each list that it reads for the first time, unless it has no right to.
-if os.getuid() == 0:
-    os.setegid(65534); os.seteuid(65534)
-    try:
-        for name in glob.glob("/var/cache/dnf/*/repodata/*"): open(name, "rb").close()
-    except OSError:
-        os.seteuid(0); os.setegid(0)
 base.fill_sack_from_repos_in_cache(load_system_repo=True)
 for name in wanted:
     path = primary(base.repos[name]) if base.repos[name].enabled else ""
