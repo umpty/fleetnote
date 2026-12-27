@@ -131,7 +131,7 @@ const lastMoment = 1 << 37
 // moment turns seconds into a time that can be written as a date with four digits for the year.
 func moment(seconds uint64) time.Time {
 	if seconds > lastMoment {
-		seconds = lastMoment
+		return time.Unix(lastMoment, 0).UTC()
 	}
 
 	return time.Unix(int64(seconds), 0).UTC()
