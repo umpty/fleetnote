@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +30,10 @@ type option struct {
 func options() []option {
 	return []option{
 		{"hosts", file, "take the list of servers from here, - for standard input"},
-		{"json", "", "write JSON"},
+		{"html", file, "also write one HTML page that only you can read, - for only that on standard output"},
+		{"json", "", "write JSON instead of text"},
+		{"quiet", "", "write no text, only what went wrong"},
+		{"no-save", "", "do not keep the answers to compare with the next time"},
 		{"color", "WHEN", "auto, always or never"},
 		{"ssh-config", file, "give ssh this configuration instead of your own"},
 		{"timeout", "TIME", "give up on a server after this time, 1m unless given"},
@@ -46,7 +50,10 @@ func options() []option {
 type settings struct {
 	servers     []string
 	list        string
+	html        string
 	json        bool
+	quiet       bool
+	noSave      bool
 	color       string
 	config      string
 	timeout     time.Duration
@@ -58,7 +65,10 @@ type settings struct {
 	version     bool
 }
 
-var errValue = errors.New("not a value for")
+var (
+	errValue    = errors.New("not a value for")
+	errTogether = errors.New("cannot be given together")
+)
 
 func parse(arguments []string) (settings, error) {
 	var given settings
@@ -66,7 +76,10 @@ func parse(arguments []string) (settings, error) {
 	flags := flag.NewFlagSet("fleetnote", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&given.list, "hosts", "", "")
+	flags.StringVar(&given.html, "html", "", "")
 	flags.BoolVar(&given.json, "json", false, "")
+	flags.BoolVar(&given.quiet, "quiet", false, "")
+	flags.BoolVar(&given.noSave, "no-save", false, "")
 	flags.StringVar(&given.color, "color", "auto", "")
 	flags.StringVar(&given.config, "ssh-config", "", "")
 	flags.DurationVar(&given.timeout, "timeout", defaultTimeout, "")
@@ -113,16 +126,28 @@ func (s *settings) check() error {
 		}
 	}
 
-	switch {
-	case s.timeout < time.Second:
-		return fmt.Errorf("%s is %w --timeout: at least 1s", s.timeout, errValue)
-	case s.parallel < 1 || s.parallel > mostParallel:
-		return fmt.Errorf("%d is %w --parallel: 1 to %d", s.parallel, errValue, mostParallel)
-	case s.color != "auto" && s.color != "always" && s.color != "never":
-		return fmt.Errorf("%q is %w --color: auto, always or never", s.color, errValue)
-	default:
-		return nil
+	for _, rule := range []struct {
+		broken bool
+		err    error
+	}{
+		{
+			!slices.Contains([]string{"auto", "always", "never"}, s.color),
+			fmt.Errorf("%q is %w --color: auto, always or never", s.color, errValue),
+		},
+		{s.timeout < time.Second, fmt.Errorf("%s is %w --timeout: at least 1s", s.timeout, errValue)},
+		{
+			s.parallel < 1 || s.parallel > mostParallel,
+			fmt.Errorf("%d is %w --parallel: 1 to %d", s.parallel, errValue, mostParallel),
+		},
+		{s.quiet && s.json, fmt.Errorf("--quiet and --json %w", errTogether)},
+		{s.html == "-" && (s.quiet || s.json), fmt.Errorf("--html - and --quiet or --json %w", errTogether)},
+	} {
+		if rule.broken {
+			return rule.err
+		}
 	}
+
+	return nil
 }
 
 func listPlace() string {
@@ -153,7 +178,7 @@ A server is a name that ssh knows. Without names, every server in the list is re
 A line in the list is a name with, if you like, site=NAME for a name in its certificates
 and backup=PATH for where its backups end up. Both may be repeated.
 
-Exit codes: 0 every server was read, 1 no report could be made, 2 wrong usage,
+Exit codes: 0 every server was read, 1 something failed here, 2 wrong usage,
 3 the report is made, and a server was not read or in part
 
 Example: fleetnote web1 db1

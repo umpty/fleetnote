@@ -152,7 +152,7 @@ if has apt-cache && has dpkg-query; then
   fi
 elif has dnf5; then
   item dnf5
-  stat -c '%Y %n' /var/cache/libdnf5/*/repodata/*-primary.xml* 2> /dev/null
+  stat -c '%Y %n' /var/cache/libdnf5/*/repodata/*primary.xml* 2> /dev/null
   ls /var/cache/libdnf5/*/repodata/*updateinfo* 2> /dev/null
   if ls /var/cache/libdnf5/*/repodata/repomd.xml > /dev/null 2>&1; then
     # Without these settings it copies the cache to the home directory and writes a log.
@@ -174,7 +174,7 @@ elif has dnf5; then
   fi
 elif has dnf; then
   item dnf
-  stat -c '%Y %n' /var/cache/dnf/*/repodata/*-primary.xml* 2> /dev/null
+  stat -c '%Y %n' /var/cache/dnf/*/repodata/*primary.xml* 2> /dev/null
   if ls /var/cache/dnf/*/repodata/repomd.xml > /dev/null 2>&1; then
     python=/usr/libexec/platform-python
     [ -x "$python" ] || python=python3
@@ -277,7 +277,7 @@ if [ -d /etc/letsencrypt ] && [ ! -x /etc/letsencrypt ]; then unread folder /etc
   find -L $configs -maxdepth 5 \( -name 'sites-available*' -o -name '*-available' \) -prune -o \
     -type f -size -1024k ! -name '*.pem' ! -name '*.key' ! -name '*.crt' -exec awk '
     function place(path, base) {
-      gsub(/["\047<]/, "", path)
+      gsub(/["\047<,]/, "", path)
       if (path == "" || path ~ /[$%{]/) return
       if (path !~ /^\//) path = base "/" path
       print "file", path
@@ -304,7 +304,7 @@ if [ -d /etc/letsencrypt ] && [ ! -x /etc/letsencrypt ]; then unread folder /etc
         if (word == "ssl_certificate") place(words[first + 1], "/etc/nginx")
         else if (word == "sslcertificatefile") place(words[first + 1], FILENAME ~ /httpd/ ? "/etc/httpd" : "/etc/apache2")
         else if (word == "smtpd_tls_cert_file" || word == "ssl_cert" || word == "ssl_server_cert_file") place(words[first + 2], "/")
-        else if (word == "smtpd_tls_chain_files") place(words[first + 2], "/")
+        else if (word == "smtpd_tls_chain_files") { for (w = first + 2; w <= count; w++) place(words[w], "/") }
         else if (word == "bind" && FILENAME ~ /haproxy/) { for (w = first; w < count; w++) if (words[w] == "crt") place(words[w + 1], "/etc/haproxy") }
         else if (word == "tls" && FILENAME ~ /caddy/ && words[first + 1] ~ /\//) place(words[first + 1], "/etc/caddy")
         else if (word == "server_name" || word == "servername" || word == "serveralias") names(first + 1, count)

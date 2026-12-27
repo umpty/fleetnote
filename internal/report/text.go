@@ -99,6 +99,8 @@ func writeServer(page *strings.Builder, paint Paint, one *server.Server) {
 			writeRow(page, pad(""), one.Advice)
 		}
 
+		writeChanges(page, one)
+
 		return
 	}
 
@@ -117,6 +119,8 @@ func writeServer(page *strings.Builder, paint Paint, one *server.Server) {
 		writeRow(page, paint.in(colour, pad(string(finding.Level))), finding.Text)
 	}
 
+	writeChanges(page, one)
+
 	for _, fact := range Facts(one) {
 		writeRow(page, paint.in(dim, pad(string(fact.Topic))), fact.Text)
 	}
@@ -127,7 +131,13 @@ func writeServer(page *strings.Builder, paint Paint, one *server.Server) {
 			label = "not read"
 		}
 
-		writeRow(page, paint.in(dim, pad(label)), strings.Join(reason.Whats, ", ")+": "+reason.Why)
+		writeRow(page, paint.in(dim, pad(label)), reason.String())
+	}
+}
+
+func writeChanges(page *strings.Builder, one *server.Server) {
+	for _, line := range Changed(one) {
+		writeRow(page, pad(line.Label), line.Text)
 	}
 }
 

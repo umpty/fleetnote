@@ -82,7 +82,7 @@ func disks(disks []server.Disk) string {
 
 	parts := make([]string, len(disks))
 	for i, disk := range disks {
-		parts[i] = fmt.Sprintf("%s %d%% of %s", disk.Mount, words.Percent(disk.Used, disk.Used+disk.Available), words.Size(disk.Size))
+		parts[i] = fmt.Sprintf("%s %d%% of %s", disk.Mount, disk.Percent(), words.Size(disk.Size))
 	}
 
 	return few(parts)
@@ -130,4 +130,39 @@ func Unread(one *server.Server) []Reason {
 	}
 
 	return found
+}
+
+// String returns what was not read and why.
+func (r Reason) String() string {
+	return strings.Join(r.Whats, ", ") + ": " + r.Why
+}
+
+// Line is a text with a label in front of it.
+type Line struct {
+	Label string
+	Text  string
+}
+
+// Changed returns what is different since the last time, and says with what it was compared.
+func Changed(one *server.Server) []Line {
+	if one.ComparedWith == nil {
+		return nil
+	}
+
+	when := one.ComparedWith.Format("2006-01-02 15:04") + " UTC"
+
+	if !one.Reached {
+		return []Line{{Label: "last read", Text: when}}
+	}
+
+	if len(one.Changes) == 0 {
+		return []Line{{Label: "changed", Text: "nothing since " + when}}
+	}
+
+	found := make([]Line, 0, len(one.Changes)+1)
+	for _, change := range one.Changes {
+		found = append(found, Line{Label: "changed", Text: change.Text})
+	}
+
+	return append(found, Line{Label: "since", Text: when})
 }

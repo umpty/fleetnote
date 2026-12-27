@@ -46,6 +46,14 @@ healthy() {
 }
 case "$2" in
   good*) healthy; part '= end' ;;
+  moody)
+    healthy
+    part '= ports'
+    test -e "$HOME/calm" || printf 'tcp 00000000:1F90 0 1\n'
+    part '= still'
+    printf 'tcp 00000000:1F90 0 1\n'
+    part '= end'
+    ;;
   old) healthy | sed 's/13/8/g'; part '= end' ;;
   full) healthy | sed 's/500 400/50 0/'; part '= end' ;;
   half) healthy; exit 255 ;;
@@ -218,6 +226,91 @@ func TestReadsTheListOfServers(t *testing.T) {
 
 	tool.run(t, "").expect(t, 0, "2 servers, 1 with a fault\n", "")
 	tool.run(t, "", good, "good2").expect(t, 0, "2 servers\n", "")
+}
+
+func TestTellsWhatChanged(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	calm := filepath.Join(tool.folder, "calm")
+
+	if first := tool.run(t, "", "moody"); strings.Contains(first.stdout, "changed") {
+		t.Errorf("the first report tells of a change: %s", first.stdout)
+	}
+
+	tool.run(t, "", "moody").expect(t, 0, "  changed       nothing since 20", "")
+
+	if err := os.WriteFile(calm, nil, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	tool.run(t, "", "moody", "--no-save").expect(t, 0, "  changed       8080/tcp was closed\n  since         20", "")
+	tool.run(t, "", "moody").expect(t, 0, "  changed       8080/tcp was closed\n", "")
+	tool.run(t, "", "moody").expect(t, 0, "  changed       nothing since 20", "")
+	tool.run(t, "", "moody", "--timeout=1s", "--json").expect(t, 0, `"compared_with": "20`, "")
+
+	answers, err := filepath.Glob(filepath.Join(tool.folder, "fleetnote", "answers", "*"))
+	if err != nil || len(answers) != 1 {
+		t.Fatalf("answers = %q, %v, want one", answers, err)
+	}
+
+	if err := os.WriteFile(answers[0], []byte("{"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	tool.run(t, "", "moody").expect(t, 0, "1 server\n", "moody is not compared with the last time: read the last answer")
+}
+
+func TestWritesAPage(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	path := filepath.Join(tool.folder, "report.html")
+
+	tool.run(t, "", "good", "nowhere", "--quiet", "--html", path).expect(t, 3, "", "fleetnote: nowhere: no connection")
+
+	text, err := os.ReadFile(path) //nolint:gosec // the test made this name
+	if err != nil || !strings.HasPrefix(string(text), "<!doctype html>") || !strings.Contains(string(text), "Could not resolve hostname nowhere") {
+		t.Errorf("page = %q, %v", text, err)
+	}
+
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, %v, want only for the owner", info.Mode(), err)
+	}
+
+	only := tool.run(t, "", "good", "--html", "-")
+	only.expect(t, 0, "</html>", "")
+
+	if strings.Contains(only.stdout, "1 server\n") {
+		t.Error("the text is written as well")
+	}
+
+	tool.run(t, "", "good", "--html", "/does/not/exist/x.html").expect(t, 1, "", "fleetnote: report: write /does/not/exist/x.html: ")
+	tool.run(t, "", "good", "--html", "-", "--json").expect(t, 2, "", "cannot be given together")
+	tool.run(t, "", "good", "--quiet", "--json").expect(t, 2, "", "cannot be given together")
+
+	if quiet := tool.run(t, "", "good", "--quiet"); quiet.stdout != "" || quiet.stderr != "" || quiet.code != 0 {
+		t.Errorf("--quiet = %+v, want nothing", quiet)
+	}
+}
+
+func TestFailsWhenTheAnswersCannotBeKept(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	if err := os.WriteFile(filepath.Join(tool.folder, "fleetnote"), nil, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	config := filepath.Join(tool.folder, "config")
+	if err := os.WriteFile(config, nil, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	got := tool.run(t, "good\n", "--hosts", "-", "--ssh-config", config)
+	if got.code != 1 || !strings.Contains(got.stdout, "1 server\n") || !strings.Contains(got.stderr, "directory for answers") {
+		t.Errorf("got %+v, want the report and an error", got)
+	}
 }
 
 func TestColoursOnlyWhenAsked(t *testing.T) {

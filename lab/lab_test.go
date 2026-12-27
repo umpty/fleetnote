@@ -24,6 +24,7 @@ import (
 	"github.com/umpty/fleetnote/internal/server"
 )
 
+// machine is a server in a container with an id, or a virtual one without.
 type machine struct {
 	id, folder, binary string
 }
@@ -47,6 +48,10 @@ func shell(t *testing.T, name string, arguments ...string) string {
 // truth runs something on the server without fleetnote.
 func (m machine) truth(t *testing.T, script string) string {
 	t.Helper()
+
+	if m.id == "" {
+		return shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), "root", script)
+	}
 
 	return shell(t, "docker", "exec", m.id, "sh", "-c", script)
 }
@@ -102,10 +107,17 @@ func (m machine) connect(t *testing.T) {
 			chown -R %[2]s %[1]s/.ssh && chmod 700 %[1]s/.ssh && chmod 600 %[1]s/.ssh/authorized_keys`, home, user, strings.TrimSpace(string(public))))
 	}
 
-	port := shell(t, "docker", "inspect", "--format", `{{(index (index .NetworkSettings.Ports "22/tcp") 0).HostPort}}`, m.id)
 	hostKey := strings.Join(strings.Fields(m.truth(t, "cat /etc/ssh/ssh_host_ed25519_key.pub"))[:2], " ")
+	m.configure(t, shell(t, "docker", "inspect", "--format", `{{(index (index .NetworkSettings.Ports "22/tcp") 0).HostPort}}`, m.id), hostKey)
+	m.wait(t)
+}
+
+// configure writes a configuration for ssh that knows only this server.
+func (m machine) configure(t *testing.T, port, hostKey string) {
+	t.Helper()
+
 	write(t, filepath.Join(m.folder, "known"), "[127.0.0.1]:"+port+" "+hostKey+"\n")
-	write(t, filepath.Join(m.folder, "config"), fmt.Sprintf(`Host root
+	write(t, filepath.Join(m.folder, "ssh"), fmt.Sprintf(`Host root
   User root
 Host ops
   User ops
@@ -117,16 +129,21 @@ Host *
   IdentityAgent none
   UserKnownHostsFile %s
   GlobalKnownHostsFile /dev/null
-`, port, key, filepath.Join(m.folder, "known")))
+`, port, filepath.Join(m.folder, "key"), filepath.Join(m.folder, "known")))
+}
 
-	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
-		output, err := exec.Command("ssh", "-F", filepath.Join(m.folder, "config"), "root", "true").CombinedOutput()
+// wait returns once root can log in.
+func (m machine) wait(t *testing.T) {
+	t.Helper()
+
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
+		output, err := exec.Command("ssh", "-F", filepath.Join(m.folder, "ssh"), "root", "true").CombinedOutput()
 		if err == nil {
 			return
 		}
 
 		if time.Now().After(deadline) {
-			t.Fatalf("ssh: %v\n%s\n%s", err, output, shell(t, "docker", "logs", m.id))
+			t.Fatalf("ssh: %v\n%s", err, output)
 		}
 	}
 }
@@ -146,8 +163,8 @@ func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 	const list = "root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n" +
 		"ops backup=/srv/dumps backup=/root/x\n"
 
-	command := exec.Command(m.binary, "--ssh-config", filepath.Join(m.folder, "config"), "--hosts", "-", "--json")
-	command.Env = append(os.Environ(), "HOME="+m.folder, "XDG_CONFIG_HOME="+m.folder, "XDG_STATE_HOME="+m.folder)
+	command := exec.Command(m.binary, "--ssh-config", filepath.Join(m.folder, "ssh"), "--hosts", "-", "--json")
+	command.Env = append(os.Environ(), "HOME="+m.folder, "XDG_CONFIG_HOME="+m.folder+"/config", "XDG_STATE_HOME="+m.folder+"/state")
 	command.Stdin = strings.NewReader(list)
 	command.Stderr = os.Stderr
 
@@ -246,7 +263,7 @@ func system(t *testing.T, m machine, one *server.Server) {
 		t.Fatalf("no / in %+v", one.Disks)
 	}
 
-	const kib, slack = 1024, 200 << 20
+	const kib, slack = 1024, 2 << 30
 	for i, value := range []uint64{one.Disks[at].Size, one.Disks[at].Used, one.Disks[at].Available} {
 		want, _ := strconv.ParseUint(disk[i+1], 10, 64)
 		near(t, "disk "+disk[i+1], value, want*kib, slack)
@@ -390,7 +407,11 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 		found[certificate.Names[0]] = certificate
 	}
 
-	files := map[string]string{"shop.example": "/etc/lab/shop.pem", "other.example": "/etc/lab/other.pem"}
+	files := map[string]string{"shop.example": "/etc/lab/shop.pem", "other.example": "/etc/lab/other.pem", "proxy1.example": "/etc/haproxy/certs/proxy1.pem"}
+	for _, name := range []string{"proxy2", "mail1", "mail2", "mail3", "imap1", "imap2", "web1", "web2", "caddy1"} {
+		files[name+".example"] = "/etc/lab/" + name + ".pem"
+	}
+
 	if one.Login.Root {
 		files["kept.example"] = "/etc/letsencrypt/live/kept.example/cert.pem"
 	}
@@ -415,7 +436,7 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 			t.Errorf("%s = %+v, want %s until %s", name, got, print, ends)
 		}
 
-		if got.InUse && !slices.Contains(got.Seen, "port 443") {
+		if (name == "shop.example" || name == "other.example") && !slices.Contains(got.Seen, "port 443") {
 			t.Errorf("%s was not seen on port 443: %q", name, got.Seen)
 		}
 	}

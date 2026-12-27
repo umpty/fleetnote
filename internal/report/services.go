@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/umpty/fleetnote/internal/judge"
 	"github.com/umpty/fleetnote/internal/server"
 	"github.com/umpty/fleetnote/internal/words"
 )
@@ -72,9 +71,9 @@ func certificates(certificates []*server.Certificate, now time.Time) string {
 	parts := make([]string, len(certificates))
 
 	for i, one := range certificates {
-		parts[i] = fmt.Sprintf("%s until %s", judge.Name(one), one.Ends.Format(time.DateOnly))
+		parts[i] = fmt.Sprintf("%s until %s", one.Name(), one.Ends.Format(time.DateOnly))
 		if one.Ends.Before(now) {
-			parts[i] = fmt.Sprintf("%s ended %s", judge.Name(one), one.Ends.Format(time.DateOnly))
+			parts[i] = fmt.Sprintf("%s ended %s", one.Name(), one.Ends.Format(time.DateOnly))
 		}
 	}
 
@@ -156,7 +155,7 @@ func ports(ports []server.Port) string {
 		return few(open)
 	}
 
-	return few(open) + "; only from itself " + few(local)
+	return few(open) + "; only local " + few(local)
 }
 
 func users(users []server.User) string {

@@ -54,15 +54,15 @@ func (v *verdict) certificates(certificates []*server.Certificate) {
 
 		switch {
 		case left < 0 && one.InUse:
-			v.addf(server.Fault, server.TopicCertificates, "%s ended %s ago (%s)", Name(one), words.Length(left), strings.Join(one.Seen, ", "))
+			v.addf(server.Fault, server.TopicCertificates, "%s ended %s ago (%s)", one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
 		case left < 0:
 			v.addf(server.Notice, server.TopicCertificates, "%s ended %s ago, and nothing was seen to use it (%s)",
-				Name(one), words.Length(left), strings.Join(one.Seen, ", "))
+				one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
 		case one.Starts.After(v.now):
 			v.addf(server.Fault, server.TopicCertificates, "%s only starts in %s (%s)",
-				Name(one), words.Length(one.Starts.Sub(v.now)), strings.Join(one.Seen, ", "))
+				one.Name(), words.Length(one.Starts.Sub(v.now)), strings.Join(one.Seen, ", "))
 		case left < warning(one):
-			v.addf(server.Notice, server.TopicCertificates, "%s ends in %s (%s)", Name(one), words.Length(left), strings.Join(one.Seen, ", "))
+			v.addf(server.Notice, server.TopicCertificates, "%s ends in %s (%s)", one.Name(), words.Length(left), strings.Join(one.Seen, ", "))
 		default:
 		}
 	}
@@ -76,15 +76,6 @@ func warning(one *server.Certificate) time.Duration {
 	)
 
 	return min(most, one.Ends.Sub(one.Starts)/share)
-}
-
-// Name returns the first name of a certificate.
-func Name(one *server.Certificate) string {
-	if len(one.Names) == 0 {
-		return "a certificate without a name"
-	}
-
-	return one.Names[0]
 }
 
 func (v *verdict) jobs(units []server.Unit, jobs []server.Job) {

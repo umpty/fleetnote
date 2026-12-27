@@ -91,7 +91,7 @@ func TestWritesAServer(t *testing.T) {
   disk          / 25% of 40 GiB
   memory        2.0 GiB of 8.0 GiB left, swap 1.0 GiB of 1.0 GiB left
   containers    1 running, 1 not, oldest image job of 20 days ago
-  ports         22/tcp sshd; only from itself 53/udp
+  ports         22/tcp sshd; only local 53/udp
   users         root (keys not known), ops (group sudo, 2 keys, password), old (no key, empty password, expired)
   backup        restic.timer 5 hours ago, /srv there is nothing at this path
   not read      a, c: it needs root

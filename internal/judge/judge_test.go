@@ -108,9 +108,9 @@ func TestJudgesDisksAndMemory(t *testing.T) {
 	}
 
 	expect(t, one,
-		"notice disk: /a is 85% full",
 		"fault disk: /b is 95% full",
 		"fault disk: /c is 95% of its files used",
+		"notice disk: /a is 85% full",
 		"notice memory: 4.0 MiB of 100 MiB memory left")
 }
 
