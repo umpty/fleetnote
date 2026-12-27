@@ -186,6 +186,9 @@ func gaps(t *testing.T, m machine) {
 	case "dnf":
 		m.truth(t, `printf '[nothing.invalid_very-secret-13]\nname=nothing\nbaseurl=http://nothing.invalid/\nenabled=1\nskip_if_unavailable=1\ngpgcheck=0\n' > /etc/yum.repos.d/nothing.repo`)
 		expect("with a repository that may be skipped", "nothing")
+		// This is what dnf config-manager makes of an address with a password.
+		m.truth(t, `printf '[very-secret-16pk.example_x]\nname=created by dnf config-manager from https://me:very-secret-16@pk.example/x\nbaseurl=https://me:very-secret-16@pk.example/x\nenabled=1\nskip_if_unavailable=1\n' > /etc/yum.repos.d/made.repo`)
+		expect("with a repository that is named after its address", "pk.example")
 		m.truth(t, "mkdir /tmp/away; mv /etc/yum.repos.d/* /tmp/away")
 		none("without a repository")
 	case "apk":

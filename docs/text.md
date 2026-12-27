@@ -22,7 +22,7 @@ Sent over the connection, and not shown or stored:
 | The rules for sudo | What they come to for each user, and a keyed hash. A word that is not understood is named when it is a plain one, such as `GONE` |
 | Settings of the SSH server | Whether a password or a key gets in, the setting for root, the names on the lists of who may log in, and the words behind `Match` when they ask for more than the user |
 | The value of a setting for a certificate that is no plain path | The value when it consists of the characters of a path and `$ % : * @ +`. Without them `a certificate in the settings`, and of an address such as `data:` only the part before the colon |
-| Addresses of sources of packages, and the names of files and repositories that apt and dnf make of them | The server, and for apt the suite, such as `deb.debian.org trixie`. A path can hold a token. An address that is written in no usual way is not shown at all |
+| Addresses of sources of packages, and the names of files and repositories that apt and dnf make of them | The server, and for apt the suite, such as `deb.debian.org trixie`. A repository that `dnf config-manager` named after its address is shown by the server, or as `a repository` when that is not known. A path can hold a token. An address that is written in no usual way is not shown at all |
 | Options of `sshd` on its command line | The name of the option |
 | The log of the health checks of a Podman container, with the output of the checks | The state in it, one word such as `unhealthy` |
 
