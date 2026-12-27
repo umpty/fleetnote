@@ -285,7 +285,7 @@ func TestAccess(t *testing.T) {
 			}
 		}
 
-		if strings.Contains(first, "/srv/more") && strings.Contains(second, "Address") || strings.Contains(first, "Address") {
+		if strings.Contains(first, "/srv/more") && strings.Contains(second, "203.0.113.0/24") || strings.Contains(first, "203.0.113.0/24") {
 			if !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.Contains(unread.What, "Address 203.0.113.0/24") }) {
 				wrong = append(wrong, "nothing says that some settings are for some addresses")
 			}
