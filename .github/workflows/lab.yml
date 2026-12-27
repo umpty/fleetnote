@@ -69,6 +69,44 @@ jobs:
       - run: go test -tags lab -count 1 -v -timeout 18m -run TestEngines ./lab
         env:
           LAB_IMAGE: ${{ matrix.image }}
+  holders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie-20260918", "ubuntu:noble-20261110", "almalinux:9.6-20251117", "fedora:44"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go test -tags lab -count 1 -v -timeout 38m -run TestHolders ./lab
+        env:
+          LAB_IMAGE: ${{ matrix.image }}
+  access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie-20260918", "ubuntu:noble-20261110", "almalinux:8", "almalinux:9.6-20251117", "alpine:3.23.4", "opensuse/leap:16.0"]
+        seed: [20261227, 7, 1000]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go test -tags lab -count 1 -v -timeout 38m -run TestAccess ./lab
+        env:
+          LAB_IMAGE: ${{ matrix.image }}
+          LAB_SEED: ${{ matrix.seed }}
   budgets:
     runs-on: ubuntu-latest
     timeout-minutes: 10

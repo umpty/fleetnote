@@ -129,9 +129,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out ~ops/own.pem -d
 chown -h ops ~ops/*.pem
 for name in pipe zero theirs own; do printf 'ssl_certificate %s/%s.pem;\n' ~ops "$name"; done > /etc/nginx/conf.d/user.conf
 
+printf 'ssl_certificate\n  /etc/lab/web3.pem;\ntcp_nodelay on; # ssl_certificate /etc/lab/unused.pem;\nssl_certificate data:$pem;\nssl_certificate /srv/{x}.pem;\n' >> /etc/nginx/conf.d/user.conf
+
 # The settings of servers that do not run here, in the forms that their manuals show.
 mkdir -p /etc/haproxy/certs /etc/caddy /etc/postfix /etc/dovecot/conf.d /etc/httpd/conf.d /etc/apache2/sites-enabled /etc/apache2/sites-available
-for name in proxy1 proxy2 mail1 mail2 mail3 imap1 imap2 web1 web2 caddy1 unused; do
+for name in proxy1 proxy2 proxy3 mail1 mail2 mail3 mail4 web3 imap1 imap2 web1 web2 caddy1 unused; do
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "/etc/lab/$name.key" -out "/etc/lab/$name.pem" -days 90 -subj "/CN=$name.example"
 done
 cat /etc/lab/proxy1.pem /etc/lab/proxy1.key > /etc/haproxy/certs/proxy1.pem
@@ -140,15 +142,18 @@ for number in $(seq 210); do
   openssl req -x509 -key /etc/lab/proxy1.key -out "/etc/lab/many/many$number.pem" -days 90 -subj "/CN=many$number.example"
   echo "ssl_certificate /etc/lab/many/many$number.pem;" >> /etc/nginx/conf.d/user.conf
 done
-printf 'frontend web\n    bind :443 ssl crt /etc/haproxy/certs/ alpn h2\n    bind *:8443 ssl crt /etc/lab/proxy2.pem\n' > /etc/haproxy/haproxy.cfg
-printf 'smtpd_tls_cert_file = /etc/lab/mail1.pem\nsmtpd_tls_chain_files = /etc/lab/mail2.pem, /etc/lab/mail3.pem\nmyhostname=x\n' > /etc/postfix/main.cf
-printf 'ssl_cert = </etc/lab/imap1.pem\n' > /etc/dovecot/conf.d/10-ssl.conf
+printf 'frontend web\n    bind :443 ssl crt /etc/haproxy/certs/ alpn h2\n    bind *:8443 ssl crt /etc/lab/proxy2.pem\n    bind :444 ssl crt-list /etc/haproxy/list crt "${CERTS}/proxy.pem"\n' > /etc/haproxy/haproxy.cfg
+sed -i '1i global\n    crt-base /etc/lab' /etc/haproxy/haproxy.cfg
+printf '# certificates\nproxy3.pem [alpn h2] proxy3.example\n' > /etc/haproxy/list
+printf 'smtpd_tls_cert_file = /etc/lab/mail1.pem\nsmtpd_tls_chain_files =\n  /etc/lab/mail2.pem,\n  /etc/lab/mail3.pem\nmyhostname=x\nsmtpd_tls_eccert_file = $config_directory/mail.pem\ntls_server_sni_maps = hash:/etc/postfix/sni\n' > /etc/postfix/main.cf
+printf 'smtps inet n - n - - smtpd\n  -o smtpd_tls_wrappermode=yes\n  -o smtpd_tls_cert_file=/etc/lab/mail4.pem\n' > /etc/postfix/master.cf
+printf 'ssl_cert = </etc/lab/imap1.pem\nssl_alt_cert = <$ssl_other\n' > /etc/dovecot/conf.d/10-ssl.conf
 printf 'ssl_server_cert_file = /etc/lab/imap2.pem\n' > /etc/dovecot/dovecot.conf
 printf '<VirtualHost *:443>\n  ServerName www.web1.example:443\n  SSLCertificateFile "/etc/lab/web1.pem"\n</VirtualHost>\n' > /etc/httpd/conf.d/web.conf
-printf '  sslcertificatefile /etc/lab/web2.pem\n  #SSLCertificateFile /etc/lab/unused.pem\n' > /etc/apache2/sites-enabled/web.conf
+printf '  sslcertificatefile /etc/lab/web2.pem\n  #SSLCertificateFile /etc/lab/unused.pem\n  SSLCertificateFile ${CERTS}/web.pem\n' > /etc/apache2/sites-enabled/web.conf
 printf 'SSLCertificateFile /etc/lab/unused.pem\n' > /etc/httpd/conf.d/web.conf.bak
 printf 'SSLCertificateFile /etc/lab/unused.pem\n' > /etc/apache2/sites-available/unused.conf
-printf 'caddy1.example, https://www.caddy1.example {\n\ttls /etc/lab/caddy1.pem /etc/lab/caddy1.key\n}\n' > /etc/caddy/Caddyfile
+printf 'caddy1.example, https://www.caddy1.example {\n\ttls /etc/lab/caddy1.pem /etc/lab/caddy1.key\n}\ncaddy2.example {\n\ttls {$CADDY_CERT} {$CADDY_KEY}\n}\n' > /etc/caddy/Caddyfile
 
 printf 'one\n' > /srv/dumps/old.sql
 touch -d '2026-01-02 03:04:05' /srv/dumps/old.sql

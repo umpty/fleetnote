@@ -139,6 +139,32 @@ func containers(t *testing.T, m machine) {
 	}
 
 	shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), "ops", "podman rm -f podman-up > /dev/null 2>&1; podman run -d --name podman-calm "+image+" sleep 100000 > /dev/null")
+	m.truth(t, fmt.Sprintf(`podman --root /srv/own --runroot /run/own run -d --name podman-own %[1]s sleep 100000 > /dev/null 2>&1
+		podman --transient-store run -d --name podman-passing %[1]s sleep 100000 > /dev/null`, image))
+	// From here on this user keeps everything in another place, and what runs in the old one is still told.
+	shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), "ops", `mkdir -p ~/.config/containers "$XDG_RUNTIME_DIR/other"
+		printf '[storage]\ndriver = "overlay"\ngraphroot = "%s/other"\nrunroot = "%s/other"\ntransient_store = true\n' "$HOME" "$XDG_RUNTIME_DIR" > ~/.config/containers/storage.conf
+		podman run -d --name podman-moved `+image+` sleep 100000 > /dev/null; podman create --name podman-idle `+image+` true > /dev/null`)
+
+	root, ops, _ = m.read(t)
+	for _, want := range []string{
+		"podman-calm of ops running", "podman-moved of ops running", "podman-idle of ops stopped", "podman-calm of root running", "podman-own of root running", "podman-passing of root running",
+	} {
+		for _, one := range []*server.Server{root, ops} {
+			if one == ops && strings.Contains(want, " of root ") {
+				continue
+			}
+
+			same(t, want+" for "+one.Name, slices.ContainsFunc(known(t, one), func(line string) bool { return strings.HasPrefix(line, want) }), true)
+		}
+	}
+
+	const file = "/srv/own/overlay-containers/containers.json"
+
+	m.truth(t, "mv "+file+" "+file+".away")
+	says(t, m.look(t), "1 running container of podman of root", "none of its files that are looked at tells about it")
+	m.truth(t, "mv "+file+".away "+file)
+
 	m.leavesNothing(t, "with containers", func() { m.read(t) })
 
 	if len(engines) == 1 {
@@ -148,7 +174,7 @@ func containers(t *testing.T, m machine) {
 	says(t, ops, "containers of docker", "it needs root or the group docker")
 	m.truth(t, "usermod -aG docker ops")
 
-	if _, ops, _ = m.read(t); len(ops.Containers) != 4 {
+	if _, ops, _ = m.read(t); !slices.ContainsFunc(ops.Containers, func(one server.Container) bool { return one.Engine == "docker" }) {
 		t.Errorf("a member of the group docker sees %+v, %+v", ops.Containers, ops.Unread)
 	}
 

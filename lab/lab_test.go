@@ -34,8 +34,13 @@ func shell(t *testing.T, name string, arguments ...string) string {
 
 	var stderr strings.Builder
 
-	command := exec.CommandContext(context.Background(), name, arguments...)
+	// A build of an image and the updates of a machine take the longest.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	command := exec.CommandContext(ctx, name, arguments...)
 	command.Stderr = &stderr
+	command.WaitDelay = 5 * time.Second
 
 	output, err := command.Output()
 	if err != nil {
@@ -139,7 +144,7 @@ func (m machine) wait(t *testing.T) {
 	t.Helper()
 
 	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
-		output, err := exec.Command("ssh", "-F", filepath.Join(m.folder, "ssh"), "root", "true").CombinedOutput()
+		output, err := exec.Command("ssh", "-o", "ConnectTimeout=20", "-F", filepath.Join(m.folder, "ssh"), "root", "true").CombinedOutput()
 		if err == nil {
 			return
 		}
@@ -481,7 +486,7 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 	}
 
 	files := map[string]string{"shop.example": "/etc/lab/shop.pem", "other.example": "/etc/lab/other.pem", "proxy1.example": "/etc/haproxy/certs/proxy1.pem"}
-	for _, name := range []string{"proxy2", "mail1", "mail2", "mail3", "imap1", "imap2", "web1", "web2", "caddy1"} {
+	for _, name := range []string{"proxy2", "proxy3", "mail1", "mail2", "mail3", "mail4", "web3", "imap1", "imap2", "web1", "web2", "caddy1"} {
 		files[name+".example"] = "/etc/lab/" + name + ".pem"
 	}
 
@@ -504,6 +509,13 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 
 	same(t, "files that are none", []string{why["certificate /home/ops/pipe.pem"], why["certificate /home/ops/zero.pem"]},
 		[]string{"it is not a file", "it is not a file"})
+	for _, what := range []string{
+		"certificate $config_directory/mail.pem", "certificate hash:/etc/postfix/sni", "certificate $CERTS/proxy.pem", "certificate $CERTS/web.pem",
+		"certificate $ssl_other", "certificate $CADDY_CERT", "certificate data:",
+	} {
+		same(t, what, why[what], "the setting is not a plain path")
+	}
+
 	same(t, "a link of a user", why["certificate /home/ops/theirs.pem"],
 		map[bool]string{true: "a user made it lead to a file of somebody else", false: "it needs root"}[one.Login.Root])
 
