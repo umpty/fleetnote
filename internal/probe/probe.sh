@@ -984,9 +984,14 @@ if [ -n "$configs" ]; then
       index($0, mark) == 1 { source = substr($0, length(mark) + 1); next }
       # A setting of nginx goes on until its semicolon.
       source ~ /^\/etc\/nginx\// {
-        line = $0
+        line = variables($0)
         sub(/^#.*/, "", line)
         sub(/[ \t;{}]#.*/, " ", line)
+        while (match(line, /"[^"{};]*[{};][^"]*"|\047[^\047{};]*[{};][^\047]*\047/)) {
+          value = substr(line, RSTART, RLENGTH)
+          gsub(/[{};]/, "%", value)
+          line = substr(line, 1, RSTART - 1) value substr(line, RSTART + RLENGTH)
+        }
         rest = variables(rest " " line)
         while (match(rest, /[;{}]/)) {
           setting(substr(rest, 1, RSTART - 1))
@@ -1127,20 +1132,30 @@ addresses=$(printf '%s\n' "$now" | awk '
   }' | sort -u)
 if [ -n "$addresses" ]; then
   # A connection to a port that systemd or inetd holds would start the service behind it. Who holds a port is looked up
-  # again, because a service can have stopped since the start. An ordinary user sees that of the own programs only, and
-  # for the others whether the owner of the port runs a program that starts services.
-  starters=
+  # again, because a service can have stopped since the start. An ordinary user sees that of the own programs only. For
+  # the others the group that the kernel keeps with a socket tells it, and where there is none the owner of the port.
+  own=$(readlink /proc/self/ns/net)
+  starters=$(
+    for process in /proc/[0-9]*; do
+      read -r name < "$process/comm" || continue
+      case "$process:$name" in
+        /proc/1:systemd) continue ;;
+        *:systemd | *:systemd-socket-* | *:inetd | *:xinetd | *:busybox | *:tcpsvd | *:tcpserver | *:s6-tcpserver* | *:socat | *:ncat | *:nc) ;;
+        *) continue ;;
+      esac
+      group=$(sed -n 's/^0:://p' "$process/cgroup")
+      if space=$(readlink "$process/ns/net"); then
+        if [ "$space" != "$own" ]; then echo inside; fi
+      else
+        case "$group" in *docker* | *containerd* | *libpod* | *kube* | *lxc* | *machine*) echo inside ;; esac
+      fi
+      printf 'starter %s %s\n' "$(stat -c %u "$process")" "$group"
+    done 2> /dev/null
+  )
   if [ "$root" -ne 0 ]; then
-    if read -r _ < /proc/1/comm; then
-      starters=$(
-        for process in /proc/[0-9]*; do
-          if read -r name < "$process/comm" && [ "$process:$name" != /proc/1:systemd ]; then
-            printf 'starter %s %s\n' "$(stat -c %u "$process")" "$name"
-          fi
-        done 2> /dev/null
-      )
-    else
-      starters='starter unknown systemd'
+    if ! read -r _ < /proc/1/comm; then starters='hidden'; fi
+    if has ss; then
+      starters=$starters$newline$(within 5 ss -Hltne | sed -n 's/.* ino:\([0-9]*\) .* cgroup:\([^ ]*\).*/group \1 \2/p')
     fi
     # What the first process holds, the bus tells.
     case "$systemd" in
@@ -1158,10 +1173,10 @@ if [ -n "$addresses" ]; then
             }
           ')
         else
-          starters='starter unknown systemd'
+          starters=$starters${newline}silent
         fi
         ;;
-      bus) starters='starter unknown systemd' ;;
+      bus) starters=$starters${newline}silent ;;
     esac
   fi 2> /dev/null
   refusals=$(
@@ -1171,13 +1186,31 @@ if [ -n "$addresses" ]; then
       printf '%s\n' "$addresses" | sed 's/^/port /'
     } | awk -v root="$root" '
       function starts(name) { return name ~ /^(systemd|systemd-socket-.*|inetd|xinetd|busybox|tcpsvd|tcpserver|s6-tcpserver.*|socat|ncat|nc)$/ }
-      $1 == "starter" { if (starts($3)) { if ($2 == "unknown") blind = 1; else users[$2] = 1 } }
+      # A program of the system that opened its port itself. The state of a socket of systemd is known from the bus.
+      function plain(place) {
+        if (hidden || place in starting) return 0
+        return place ~ /^\/system\.slice\/[^\/]+\.service(\/|$)/ || !silent && place ~ /^\/system\.slice\/[^\/]+\.socket$/
+      }
+      $1 == "starter" { users[$2] = 1; starting[$3] = 1 }
+      $1 == "inside" || $1 == "hidden" { inside = 1 }
+      $1 == "hidden" { hidden = 1 }
+      $1 == "silent" { silent = 1 }
+      $1 == "group" { group[$2] = $3 }
       $1 == "sleeping" { sleeps[$2] = 1 }
-      $1 == "holder" { inode = $2; sub(/^holder [0-9]+ [0-9]+ /, ""); if (starts($0)) starter[inode] = 1; else other[inode] = 1 }
+      $1 == "holder" {
+        inode = $2
+        sub(/^holder [0-9]+ [0-9]+ /, "")
+        if (starts($0)) starter[inode] = 1; else other[inode] = 1
+        # These lead to a program in a container.
+        if ($0 ~ /^(docker-proxy|rootlessport|rootlesskit|pasta|slirp4netns|conmon|containerd|incusd|lxd)/) leads[inode] = 1
+      }
       $1 == "port" {
         code = 0
+        if ($5 in group && group[$5] ~ /docker|containerd|libpod|podman|incus|lxd/) leads[$5] = 1
         if ($2 in sleeps || $5 in starter && !($5 in other)) code = 50
-        else if (!($5 in other) && (root == 0 || blind || $4 in users)) code = 49
+        else if ($5 in leads && inside) code = 49
+        else if ($5 in other) code = 0
+        else if (root == 0 || hidden || ($4 in users || silent) && !($5 in group && plain(group[$5]))) code = 49
         if (code > worst[$2]) worst[$2] = code
         known[$2] = 1
       }

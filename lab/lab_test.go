@@ -432,7 +432,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 	}
 
 	prints := strings.Fields(m.truth(t, "ssh-keygen -lf /home/ops/.ssh/authorized_keys"))
-	if keys := found["ops"].Keys; len(keys) != 2 || keys[0].Fingerprint != prints[1] || keys[1].Fingerprint != prints[1] || keys[0].Comment != "lab key" {
+	if keys := found["ops"].Keys; len(keys) != 2 || keys[0].Fingerprint != prints[1] || keys[1].Fingerprint != prints[1] || keys[0].Comment != "lab" {
 		t.Errorf("keys = %+v, want two with %s", keys, prints[1])
 	}
 
@@ -511,7 +511,7 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 		[]string{"it is not a file", "it is not a file"})
 	for _, what := range []string{
 		"certificate $config_directory/mail.pem", "certificate hash:/etc/postfix/sni", "certificate $CERTS/proxy.pem", "certificate $CERTS/web.pem",
-		"certificate $ssl_other", "certificate $CADDY_CERT", "certificate data:",
+		"certificate $ssl_other", "certificate $CADDY_CERT", "certificate data:", "certificate /srv/%x%.pem",
 	} {
 		same(t, what, why[what], "the setting is not a plain path")
 	}

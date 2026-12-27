@@ -129,7 +129,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out ~ops/own.pem -d
 chown -h ops ~ops/*.pem
 for name in pipe zero theirs own; do printf 'ssl_certificate %s/%s.pem;\n' ~ops "$name"; done > /etc/nginx/conf.d/user.conf
 
-printf 'ssl_certificate\n  /etc/lab/web3.pem;\ntcp_nodelay on; # ssl_certificate /etc/lab/unused.pem;\nssl_certificate data:$pem;\nssl_certificate /srv/{x}.pem;\n' >> /etc/nginx/conf.d/user.conf
+printf 'ssl_certificate\n  /etc/lab/web3.pem;\ntcp_nodelay on; # ssl_certificate /etc/lab/unused.pem;\nssl_certificate data:$pem;\nssl_certificate "/srv/{x}.pem";\n' >> /etc/nginx/conf.d/user.conf
 
 # The settings of servers that do not run here, in the forms that their manuals show.
 mkdir -p /etc/haproxy/certs /etc/caddy /etc/postfix /etc/dovecot/conf.d /etc/httpd/conf.d /etc/apache2/sites-enabled /etc/apache2/sites-available

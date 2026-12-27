@@ -3,6 +3,7 @@
 package lab_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/umpty/fleetnote/internal/server"
@@ -63,6 +64,13 @@ func TestHolders(t *testing.T) {
 
 	m.leavesNothing(t, "with ports that others hold", func() { root, ops, _ = m.read(t) })
 	same(t, "started programs", m.truth(t, "ls /tmp/started-* 2> /dev/null || true"), "")
+
+	// Neither inetd nor the systemd of another session keeps an ordinary user from the ports of other programs.
+	for _, one := range []*server.Server{root, ops} {
+		same(t, "seen on port 443 by "+one.Name, slices.ContainsFunc(one.Certificates, func(certificate *server.Certificate) bool {
+			return slices.Contains(certificate.Seen, "port 443")
+		}), true)
+	}
 
 	const starts = "a connection would start the service behind it"
 
