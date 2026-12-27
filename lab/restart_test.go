@@ -1,0 +1,265 @@
+//go:build lab
+
+package lab_test
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/umpty/fleetnote/internal/server"
+)
+
+// TestRestart follows a whole machine with a kernel of its own from an old image through its updates and a restart.
+// LAB_DISK names the image of the disk. It needs qemu, KVM and cloud-localds.
+func TestRestart(t *testing.T) {
+	disk := os.Getenv("LAB_DISK")
+	if disk == "" {
+		t.Skip("LAB_DISK is not set")
+	}
+
+	m := boot(t, disk)
+	m.truth(t, "cloud-init status --wait > /dev/null 2>&1 || true")
+	refresh(t, m)
+
+	before := m.truth(t, "uname -r -v")
+	compare(t, m, "after the start", false)
+
+	m.truth(t, "touch /root/before; sleep 1.1")
+	m.read(t)
+
+	if changed := m.truth(t, `find /etc /usr /boot /home /root /opt /srv /var/cache /var/lib -xdev -newer /root/before -type f 2> /dev/null |
+		grep -v -e '^/var/lib/systemd/' -e 'rpmdb.sqlite-shm$' -e '^/var/lib/chrony/' -e '^/var/lib/lastlog/' -e '^/var/lib/rsyslog/' -e '^/var/lib/containers/storage/storage.lock$' -e '^/var/lib/NetworkManager/' || true`); changed != "" {
+		t.Errorf("these files changed: %s", changed)
+	}
+
+	containers(t, m)
+	upgrade(t, m)
+	compare(t, m, "after the updates", true)
+
+	if left := m.truth(t, "uname -r -v"); left != before {
+		t.Fatalf("the kernel changed from %s to %s without a restart", before, left)
+	}
+
+	_ = exec.Command("ssh", "-F", filepath.Join(m.folder, "ssh"), "root", "systemctl reboot").Run()
+
+	time.Sleep(20 * time.Second)
+	m.wait(t)
+
+	if after := m.truth(t, "uname -r -v"); after == before {
+		t.Errorf("the restart brought no other kernel than %s", before)
+	}
+
+	compare(t, m, "after the restart", false)
+}
+
+// compare asks fleetnote and the tool of the distribution.
+func compare(t *testing.T, m machine, when string, want bool) {
+	t.Helper()
+
+	root, ops, _ := m.read(t)
+	for _, one := range []*server.Server{root, ops} {
+		if one.Restart == nil {
+			t.Errorf("%s %s does not know about a restart: %+v", when, one.Name, one.Unread)
+
+			continue
+		}
+
+		t.Logf("%s, as %s: %v %q", when, one.Name, one.Restart.Needed, one.Restart.Reasons)
+
+		if one.Restart.Needed != want {
+			t.Errorf("%s: needed = %v, want %v", when, one.Restart.Needed, want)
+		}
+
+		system(t, m, one)
+		updates(t, m, one)
+	}
+
+	truth := m.truth(t, `if command -v needrestart > /dev/null; then needrestart -b -k | sed -n 's/^NEEDRESTART-KSTA: //p'
+		elif command -v dnf > /dev/null; then if dnf needs-restarting -r > /dev/null 2>&1; then echo 1; else echo 3; fi; fi`)
+	if truth != "" && (truth != "1") != want {
+		t.Errorf("%s the system says %s", when, truth)
+	}
+}
+
+// containers compares the containers of a machine that can run them with what the engines say.
+func containers(t *testing.T, m machine) {
+	t.Helper()
+
+	m.truth(t, `if command -v apt-get > /dev/null; then
+		DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io podman > /tmp/log 2>&1
+	elif command -v dnf > /dev/null; then
+		dnf -y -q install podman > /tmp/log 2>&1
+	else
+		pacman -S --noconfirm docker podman > /tmp/log 2>&1 && modprobe overlay && systemctl start docker
+	fi || { tail -n 30 /tmp/log >&2; exit 1; }`)
+
+	engines := []string{"podman"}
+	if m.truth(t, "command -v docker || true") != "" {
+		engines = append(engines, "docker")
+	}
+
+	const image = "quay.io/prometheus/busybox:latest"
+
+	var want []string
+
+	for _, engine := range engines {
+		m.truth(t, fmt.Sprintf(`%[1]s pull -q %[2]s > /dev/null
+			%[1]s run -d --name %[1]s-up --env SECRET=very-secret-7 --health-cmd false --health-interval 1s --health-retries 1 %[2]s sh -c 'sleep 100000' very-secret-8 > /dev/null
+			%[1]s run --name %[1]s-done %[2]s true
+			sleep 5`, engine, image))
+
+		built := m.truth(t, fmt.Sprintf(`date -u -d "$(%s image inspect --format '{{.Created}}' %s | sed 's/ [A-Z]*$//')" +%%FT%%TZ`, engine, image))
+		if built < "2000" {
+			built = "null"
+		}
+
+		want = append(want, engine+"-done exited  "+built, engine+"-up running unhealthy "+built)
+	}
+
+	slices.Sort(want)
+
+	root, ops, text := m.read(t)
+	if strings.Contains(text, "very-secret") {
+		t.Error("the settings of a container are in the report")
+	}
+
+	var got []string
+
+	for _, one := range root.Containers {
+		built := "null"
+		if one.Built != nil {
+			built = one.Built.Format(time.RFC3339)
+		}
+
+		got = append(got, one.Name+" "+one.State+" "+one.Health+" "+built)
+
+		if one.Image != image {
+			t.Errorf("image of %s = %s", one.Name, one.Image)
+		}
+	}
+
+	slices.Sort(got)
+	same(t, "containers", got, want)
+
+	if ops.Containers != nil || !slices.ContainsFunc(ops.Unread, func(one server.Unread) bool { return strings.HasPrefix(one.What, "containers of ") }) {
+		t.Errorf("an ordinary user sees %+v, and is told %+v", ops.Containers, ops.Unread)
+	}
+
+	if made := m.truth(t, "ls -d /home/ops/.local/share/containers 2> /dev/null || true"); made != "" {
+		t.Errorf("the question made %s", made)
+	}
+
+	if len(engines) > 1 {
+		m.truth(t, "usermod -aG docker ops")
+
+		if _, ops, _ = m.read(t); len(ops.Containers) != 2 {
+			t.Errorf("a member of the group docker sees %+v, %+v", ops.Containers, ops.Unread)
+		}
+	}
+}
+
+func refresh(t *testing.T, m machine) {
+	t.Helper()
+
+	m.truth(t, `if command -v apt-get > /dev/null; then
+		export DEBIAN_FRONTEND=noninteractive
+		systemctl stop unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2> /dev/null || true
+		apt-get -o DPkg::Lock::Timeout=300 update > /dev/null && apt-get -o DPkg::Lock::Timeout=300 install -y needrestart > /dev/null 2>&1
+		rm -f /run/reboot-required
+	elif command -v dnf > /dev/null; then
+		dnf -y -q install 'dnf-command(needs-restarting)' procps-ng > /dev/null 2>&1 || true
+		dnf -q makecache > /dev/null
+	elif command -v pacman > /dev/null; then
+		pacman -Sy --noconfirm archlinux-keyring > /dev/null 2>&1
+	fi`)
+}
+
+func upgrade(t *testing.T, m machine) {
+	t.Helper()
+
+	m.truth(t, `if command -v apt-get > /dev/null; then
+		DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -y -o DPkg::Lock::Timeout=300 dist-upgrade > /tmp/log 2>&1
+	elif command -v dnf > /dev/null; then
+		dnf -y upgrade > /tmp/log 2>&1
+	else
+		pacman -Su --noconfirm > /tmp/log 2>&1
+	fi || { tail -n 30 /tmp/log >&2; exit 1; }`)
+}
+
+// boot starts the image with a key for root and ops, and with a host key that is known beforehand.
+func boot(t *testing.T, disk string) machine {
+	t.Helper()
+
+	m := machine{folder: t.TempDir()}
+	m.binary = filepath.Join(m.folder, "fleetnote")
+	shell(t, "go", "build", "-o", m.binary, "../cmd/fleetnote")
+
+	for _, name := range []string{"key", "host"} {
+		shell(t, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "lab key", "-f", filepath.Join(m.folder, name))
+	}
+
+	content := func(name string) string {
+		text, err := os.ReadFile(filepath.Join(m.folder, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return strings.TrimSpace(string(text))
+	}
+
+	write(t, filepath.Join(m.folder, "user"), fmt.Sprintf(`#cloud-config
+disable_root: false
+users:
+  - name: root
+    ssh_authorized_keys: ["%[1]s"]
+  - name: ops
+    shell: /bin/sh
+    ssh_authorized_keys: ["%[1]s"]
+ssh_deletekeys: true
+ssh_genkeytypes: [ed25519]
+ssh_keys:
+  ed25519_private: |
+    %[2]s
+  ed25519_public: %[3]s
+`, content("key.pub"), strings.ReplaceAll(content("host"), "\n", "\n    "), content("host.pub")))
+
+	seed := filepath.Join(m.folder, "seed.img")
+	shell(t, "cloud-localds", seed, filepath.Join(m.folder, "user"))
+
+	const port = "42222"
+
+	serial, err := os.Create(filepath.Join(m.folder, "serial"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	command := exec.Command("qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "3072", "-smp", "2", "-display", "none", "-serial", "stdio",
+		"-drive", "file="+disk+",if=virtio", "-drive", "file="+seed+",if=virtio,format=raw", "-nic", "user,model=virtio,hostfwd=tcp:127.0.0.1:"+port+"-:22")
+	command.Stdout = serial
+	command.Stderr = serial
+
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+
+		if t.Failed() {
+			text, _ := os.ReadFile(serial.Name())
+			t.Logf("the console ends with\n%s", text[max(0, len(text)-3000):])
+		}
+	})
+
+	m.configure(t, port, strings.Join(strings.Fields(content("host.pub"))[:2], " "))
+	m.wait(t)
+
+	return m
+}

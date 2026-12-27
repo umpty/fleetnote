@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '{{.StyleHash}}'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Servers on {{.Made}}</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<header>
+<h1>Servers</h1>
+<p>{{.Summary}}, on {{.Made}} UTC</p>
+</header>
+<main>
+<table class="fleet">
+<caption class="hidden">All servers</caption>
+<thead>
+<tr><th scope="col">server</th>{{range .Topics}}<th scope="col">{{.}}</th>{{end}}</tr>
+</thead>
+<tbody>
+{{range .Servers -}}
+<tr><th scope="row" class="place"><a href="#{{.Anchor}}">{{.Name}}</a><span>{{.System}}</span></th>
+{{- if .Reached}}{{range .Cells}}<td data-topic="{{.Topic}}"{{with .Class}} class="{{.}}"{{end}}>{{with .Spoken}}<span class="hidden">{{.}}: </span>{{end}}{{.Text}}</td>{{end}}
+{{- else}}<td class="fault lost" data-topic="not read" colspan="{{len $.Topics}}">{{.Failure}}</td>{{end}}</tr>
+{{end -}}
+</tbody>
+</table>
+{{range .Servers}}
+<section class="server" id="{{.Anchor}}" aria-labelledby="{{.Anchor}}-name">
+<h2 id="{{.Anchor}}-name">{{.Name}}</h2>
+{{with .Headline}}<p class="about">{{.}}</p>{{end}}
+{{with .Notes}}<ul class="notes">
+{{range .}}<li{{with .Class}} class="{{.}}"{{end}}><span class="kind">{{.Kind}}</span><span>{{.Text}}</span></li>
+{{end}}</ul>{{end}}
+{{with .Facts}}<div class="facts">
+{{range .}}{{if .Rows}}<details><summary class="row"><span>{{.Topic}}</span><span>{{.Text}}</span></summary>
+<div class="more"><table><thead><tr>{{range .Heads}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>
+{{range .Rows}}<tr>{{range .}}<td data-topic="{{.Head}}"{{if .Short}} class="short"{{end}}>{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table></div></details>
+{{else}}<div class="row"><span>{{.Topic}}</span><span>{{.Text}}</span></div>
+{{end}}{{end}}</div>{{end}}
+</section>
+{{end}}
+</main>
+<footer><p>fleetnote {{.Version}}, ends of support as of {{.Dates}}</p></footer>
+</body>
+</html>

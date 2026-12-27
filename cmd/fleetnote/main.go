@@ -18,9 +18,12 @@ import (
 
 	"github.com/umpty/fleetnote/internal/fleet"
 	"github.com/umpty/fleetnote/internal/hosts"
+	"github.com/umpty/fleetnote/internal/page"
 	"github.com/umpty/fleetnote/internal/probe"
 	"github.com/umpty/fleetnote/internal/remote"
 	"github.com/umpty/fleetnote/internal/report"
+	"github.com/umpty/fleetnote/internal/server"
+	"github.com/umpty/fleetnote/internal/store"
 	"github.com/umpty/fleetnote/internal/support"
 )
 
@@ -54,17 +57,33 @@ func run(arguments []string) int {
 	}
 
 	if printed {
-		return write(text)
+		if err = output(text); err != nil {
+			return failed(err)
+		}
+
+		return 0
 	}
 
 	servers, err := given.hosts()
 	if errors.Is(err, errNoServers) {
 		return wrongUsage(err)
-	} else if err != nil {
+	}
+
+	if err != nil {
 		return failed(err)
 	}
 
-	client, err := remote.NewClient(given.config, given.timeout)
+	return given.report(servers)
+}
+
+// report asks the servers and writes the report.
+func (s *settings) report(servers []hosts.Host) int {
+	client, err := remote.NewClient(s.config, s.timeout)
+	if err != nil {
+		return failed(err)
+	}
+
+	kept, err := s.memory()
 	if err != nil {
 		return failed(err)
 	}
@@ -73,8 +92,7 @@ func run(arguments []string) int {
 	defer stop(nil)
 
 	caught := watch(stop)
-
-	made := look(ctx, client, given.parallel, servers)
+	made := look(ctx, client, s.parallel, servers)
 
 	select {
 	case code := <-caught:
@@ -82,7 +100,21 @@ func run(arguments []string) int {
 	default:
 	}
 
-	return given.tell(made)
+	if err = fleet.Compare(made.Servers, kept); err != nil {
+		failed(err)
+	}
+
+	if err = s.tell(made); err != nil {
+		return failed(err)
+	}
+
+	if !s.noSave {
+		if err = fleet.Remember(made.Servers, kept, made.Made); err != nil {
+			return failed(err)
+		}
+	}
+
+	return s.complain(made.Incomplete())
 }
 
 // watch cancels the work at the first signal and hands over the exit code that belongs to it.
@@ -128,38 +160,68 @@ func look(ctx context.Context, client remote.Client, parallel int, servers []hos
 	}
 }
 
-// tell writes the report and says which servers are missing from it.
-func (s *settings) tell(made *report.Report) int {
-	var text string
-
-	if s.json {
-		document, err := made.JSON()
+// tell writes the report in every form that was asked for.
+func (s *settings) tell(made *report.Report) error {
+	if s.html != "" {
+		text, err := page.HTML(made)
 		if err != nil {
-			return failed(err)
+			return fmt.Errorf("report: %w", err)
 		}
 
-		text = string(document)
-	} else {
-		text = made.Text(report.Paint(s.paints()))
+		if s.html == "-" {
+			return output(string(text))
+		}
+
+		if err = store.Write(s.html, text); err != nil {
+			return fmt.Errorf("report: %w", err)
+		}
 	}
 
-	if code := write(text); code != 0 {
-		return code
-	}
+	switch {
+	case s.quiet:
+		return nil
+	case s.json:
+		document, err := made.JSON()
+		if err != nil {
+			return fmt.Errorf("report: %w", err)
+		}
 
-	missing := made.Incomplete()
+		return output(string(document))
+	default:
+		return output(made.Text(report.Paint(s.paints())))
+	}
+}
+
+// complain says which servers are missing from the report, unless the report just said so in the terminal.
+func (s *settings) complain(missing []*server.Server) int {
 	if len(missing) == 0 {
 		return 0
 	}
 
-	// In a terminal the report itself says it.
-	if s.json || !terminal(os.Stdout) {
+	if s.json || s.quiet || s.html == "-" || !terminal(os.Stdout) {
 		for _, one := range missing {
 			fmt.Fprintf(os.Stderr, "fleetnote: %s: %s\n", one.Name, one.Failure)
 		}
 	}
 
 	return exitIncomplete
+}
+
+// memory returns the place of the last answers. Another configuration of ssh can mean other servers by the same names.
+func (s *settings) memory() (store.Store, error) {
+	folder, err := state()
+	if err != nil {
+		return store.Store{}, err
+	}
+
+	config := s.config
+	if config != "" {
+		if config, err = filepath.Abs(config); err != nil {
+			return store.Store{}, fmt.Errorf("configuration of ssh: %w", err)
+		}
+	}
+
+	return store.New(filepath.Join(folder, "fleetnote", "answers"), config), nil
 }
 
 // print answers the options that need no server.
@@ -266,6 +328,24 @@ func configuration() (string, error) {
 	return folder, nil
 }
 
+// state returns the directory for what a program remembers.
+func state() (string, error) {
+	if folder := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(folder) {
+		return folder, nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("directory for answers: %w", err)
+	}
+
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support"), nil
+	}
+
+	return filepath.Join(home, ".local", "state"), nil
+}
+
 func (s *settings) paints() bool {
 	switch s.color {
 	case "always":
@@ -283,12 +363,12 @@ func terminal(file *os.File) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func write(text string) int {
+func output(text string) error {
 	if _, err := os.Stdout.WriteString(text); err != nil {
-		return failed(err)
+		return fmt.Errorf("write: %w", err)
 	}
 
-	return 0
+	return nil
 }
 
 func failed(err error) int {

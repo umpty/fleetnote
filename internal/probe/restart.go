@@ -37,8 +37,8 @@ func (r *reader) restart() {
 		reasons = append(reasons, installedSince(section.item("since"), *r.server.Clock.BootedAt)...)
 	}
 
-	if len(reasons) == 0 && len(installed.versions) == 0 {
-		r.unread(topic, "no installed kernel was found")
+	if len(reasons) == 0 && !installed.include(r.server.System.Kernel) {
+		r.unread(topic, "the running kernel is not one that is installed here")
 
 		return
 	}
@@ -105,12 +105,12 @@ func (k kernelList) newerThan(system []string) string {
 	running := system[release]
 
 	version, known := k.versions[running]
-	if !known {
+	if !known && k.include(running) {
 		return "the running kernel " + safe.Line(running) + " is no longer installed"
 	}
 
 	// Debian keeps the name of a release over some updates, and tells the version of the package in the name of the build.
-	if k.packaged && strings.Contains(system[build], " Debian ") && !slices.Contains(strings.Fields(system[build]), version) {
+	if known && k.packaged && strings.Contains(system[build], " Debian ") && !slices.Contains(strings.Fields(system[build]), version) {
 		return "kernel " + safe.Line(version) + " is installed and an older build is running"
 	}
 
@@ -119,6 +119,17 @@ func (k kernelList) newerThan(system []string) string {
 	}
 
 	return ""
+}
+
+// include reports whether a kernel of this flavour is installed. A provider can start another one from outside.
+func (k kernelList) include(running string) bool {
+	for release := range k.versions {
+		if flavour(release) == flavour(running) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // newest returns the newest installed kernel of the same flavour.
@@ -138,9 +149,10 @@ func versionPart(release string) string {
 	return regexp.MustCompile(`^\d[\d.]*([-+.]\d+)*`).FindString(release)
 }
 
-// flavour returns what follows the numbers, such as -amd64 or -lts.
+// flavour returns the letters behind the version, such as -amd or -lts. The numbers in them can change with an update,
+// as in .el9_5 or -arch1-2.
 func flavour(release string) string {
-	return strings.TrimPrefix(release, versionPart(release))
+	return regexp.MustCompile(`\d+`).ReplaceAllString(strings.TrimPrefix(release, versionPart(release)), "")
 }
 
 func compareReleases(a, b string) int {

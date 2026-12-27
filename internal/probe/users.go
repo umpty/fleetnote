@@ -126,7 +126,7 @@ func (r *reader) passwords(section *section, users []server.User) {
 	}
 
 	if len(states) == 0 {
-		r.unread("passwords and rules for sudo", needsRoot)
+		r.unread("passwords and rules for sudo", r.closedOrMissing("there is no /etc/shadow"))
 
 		return
 	}
@@ -147,6 +147,15 @@ func (r *reader) passwords(section *section, users []server.User) {
 	}
 }
 
+// closedOrMissing returns the reason why something is not there, which for root is not a lack of rights.
+func (r *reader) closedOrMissing(reason string) string {
+	if r.server.Login.Root {
+		return reason
+	}
+
+	return needsRoot
+}
+
 func (r *reader) settings(section *section) *server.SSH {
 	values := map[string]string{}
 
@@ -156,15 +165,12 @@ func (r *reader) settings(section *section) *server.SSH {
 	}
 
 	if values["permitrootlogin"] == "" {
-		why := needsRoot
-		if r.server.Login.Root {
-			why = "sshd gave no answer"
-		}
-
-		r.unread("settings of the SSH server", why)
+		r.unread("settings of the SSH server", r.closedOrMissing("sshd gave no answer"))
 
 		return nil
 	}
+
+	r.otherKeys(values["authorizedkeysfile"], values["authorizedkeyscommand"])
 
 	const yes = "yes"
 
@@ -172,6 +178,29 @@ func (r *reader) settings(section *section) *server.SSH {
 		Passwords: values["passwordauthentication"] == yes || values["kbdinteractiveauthentication"] == yes,
 		Root:      safe.Line(values["permitrootlogin"]),
 	}
+}
+
+// otherKeys names the places for keys that the script does not look in.
+func (r *reader) otherKeys(files, command string) {
+	const why = "only .ssh in the home of each user is looked at"
+
+	for file := range strings.FieldsSeq(files) {
+		file = strings.TrimPrefix(file, "%h/")
+		if file != none && file != ".ssh/authorized_keys" && file != ".ssh/authorized_keys2" {
+			r.unread("keys in "+safe.Line(file), why)
+		}
+	}
+
+	if command != "" && command != none {
+		r.unread("keys from "+safe.Line(cutProgram(command)), why)
+	}
+}
+
+// cutProgram drops the arguments of a command.
+func cutProgram(command string) string {
+	program, _ := cutWord(command)
+
+	return program
 }
 
 // authorized reads the keys in a file of authorized_keys. Options in front of a key are not shown: they can hold a command.

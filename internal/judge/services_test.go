@@ -28,11 +28,11 @@ func TestJudgesUpdatesAndRestart(t *testing.T) {
 
 	one.Updates.Waiting = append(one.Updates.Waiting, server.Update{Name: "c", Security: true})
 	one.Updates.ListedAt = before(40 * words.Day)
-	one.Restart = &server.Restart{Needed: true, Reasons: []string{"this", "that"}}
+	one.Restart = &server.Restart{Needed: true, Reasons: []string{"this", "that", "more"}}
 	expect(t, one,
 		"notice updates: 2 updates for security wait",
 		"notice updates: its list of packages is 40 days old, so newer updates are not known",
-		"notice restart: a restart is needed: this, that")
+		"notice restart: a restart is needed: this, that and 1 other reason")
 }
 
 func TestJudgesCertificates(t *testing.T) {
@@ -58,12 +58,12 @@ func TestJudgesCertificates(t *testing.T) {
 	one.Certificates[5].Names = nil
 
 	expect(t, one,
+		"fault certificates: a certificate without a name ended 3 days ago (port 443, /a)",
+		"fault certificates: future only starts in 2 days (port 443, /a)",
 		"notice certificates: soon ends in 15 days (port 443, /a)",
 		"notice certificates: yearly ends in 20 days (port 443, /a)",
 		"notice certificates: short and late ends in 24 hours (port 443, /a)",
-		"fault certificates: a certificate without a name ended 3 days ago (port 443, /a)",
-		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)",
-		"fault certificates: future only starts in 2 days (port 443, /a)")
+		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)")
 
 	one.Clock = nil
 	expect(t, one)
@@ -128,8 +128,8 @@ func TestJudgesContainersUsersAndBackups(t *testing.T) {
 	expect(t, one,
 		"fault containers: loop is restarting",
 		"fault containers: ill is unhealthy",
+		"fault backup: /a: there is nothing at this path",
 		"notice containers: old runs an image of 400 days old (nginx:1.19)",
 		"notice users: a has an empty password",
-		"fault backup: /a: there is nothing at this path",
 		"notice backup: /b: the last one is 9 days old")
 }

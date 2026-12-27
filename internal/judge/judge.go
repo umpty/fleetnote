@@ -2,7 +2,9 @@
 package judge
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/umpty/fleetnote/internal/server"
@@ -21,7 +23,7 @@ const (
 	mostUnits      = 10
 )
 
-// Findings returns what is wrong and what will be, in the order of the report.
+// Findings returns what is wrong, and then what will be.
 func Findings(from *server.Server) []server.Finding {
 	verdict := &verdict{now: now(from), findings: []server.Finding{}}
 
@@ -37,7 +39,17 @@ func Findings(from *server.Server) []server.Finding {
 	verdict.backups(from.Backups)
 	verdict.clock(from.Clock)
 
+	slices.SortStableFunc(verdict.findings, func(a, b server.Finding) int { return cmp.Compare(rank(a), rank(b)) })
+
 	return verdict.findings
+}
+
+func rank(finding server.Finding) int {
+	if finding.Level == server.Fault {
+		return 0
+	}
+
+	return 1
 }
 
 // now is the time here, because a clock that is wrong on the server would make an old certificate look good.
@@ -87,7 +99,7 @@ func (v *verdict) disks(disks []server.Disk) {
 			continue
 		}
 
-		v.full(disk.Mount, "full", words.Percent(disk.Used, disk.Used+disk.Available))
+		v.full(disk.Mount, "full", disk.Percent())
 		v.full(disk.Mount, "of its files used", words.Percent(disk.Files-disk.FilesFree, disk.Files))
 	}
 }

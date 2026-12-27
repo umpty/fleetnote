@@ -9,13 +9,16 @@ fleetnote starts the `ssh` program of the user once for each server, sends a she
 | Component | Responsible for | May depend on |
 |---|---|---|
 | `cmd/fleetnote` | Options, files, signals, exit codes | everything below |
-| `internal/fleet` | Reading many servers at once, and telling why one failed | `hosts`, `remote`, `probe`, `judge` |
+| `internal/fleet` | Reading many servers at once, telling why one failed, comparing with the last time | `hosts`, `remote`, `probe`, `judge`, `change`, `store` |
 | `internal/hosts` | The list of servers | |
 | `internal/remote` | Running `ssh`, with limits | |
 | `internal/probe` | The script, and turning its answer into facts | `server`, `safe`, `support` |
 | `internal/support` | The end of support of each release | `server` |
 | `internal/judge` | Findings: what is wrong, and what will be | `server`, `words` |
+| `internal/change` | What is different between two answers of a server | `server`, `words` |
+| `internal/store` | The last answers, and writing private files in one step | `server` |
 | `internal/report` | The report as text and JSON | `server`, `words` |
+| `internal/page` | The report as one HTML page | `report`, `server`, `words` |
 | `internal/server` | The facts about a server, as types | |
 | `internal/safe` | Making text of others fit to be shown | |
 | `internal/words` | Amounts, ages and sizes in words | |
@@ -30,6 +33,10 @@ One goroutine for each server, at most `--parallel` of them at work. Each owns i
 
 **The answer of a server.** The script starts with `mark=`, a random word that is new for every connection. The answer consists of lines that start with this mark: `=` begins a section, `>` a part of it, and `!` names something that could not be read. A section counts only when another one follows it, so a broken connection never leaves half a list that looks whole.
 
+**The last answers** are in `$XDG_STATE_HOME/fleetnote/answers`, one JSON file for each server, readable by the owner only. The name of a file is a hash of the name of the server and the path of the configuration of ssh. Each file holds the version of its format. One that is damaged or of another version is reported and replaced. Only complete answers are kept, so that a broken connection hides no change.
+
+**The JSON of a report** is described in [json.md](json.md).
+
 **The table of ends of support** is `internal/support/dates.tsv`, made by `make dates` from [endoflife.date](https://endoflife.date), which is published under the MIT license.
 
 ## Flows
@@ -37,19 +44,21 @@ One goroutine for each server, at most `--parallel` of them at work. Each owns i
 1. The list of servers is read, and each name is checked: it can be no option for ssh.
 2. `ssh -- NAME "sh -s"` gets the script on standard input. The shell reads the whole script before it runs the first command.
 3. The answer is cut at the marks, and each section is turned into typed facts. Text goes through `safe.Line` at this point, so nothing behind it holds a control character.
-4. The findings are added, and the report is written.
+4. The findings are added. The last answer is loaded, and what changed since then is added when the same user read the server both times.
+5. The report is written, and after that the new answers replace the old ones. A report that could not be written loses no change.
 
 ## Threats
 
 | Asset | Entry point | Trust boundary | Threat | Defence |
 |---|---|---|---|---|
-| The machine and the terminal of the user | The answer of a server and the messages of ssh | Server to user | Escape codes, reversed or invisible text, HTML | Every text is cleaned where it is read. Control characters, invisible ones and those that turn the direction are shown as their code. Nothing in an answer is ever run |
+| The machine and the terminal of the user | The answer of a server and the messages of ssh | Server to user | Escape codes, reversed or invisible text, HTML | Every text is cleaned where it is read. Control characters, invisible ones and those that turn the direction are shown as their code. The page is made by a template that escapes, holds no script, and has a policy that forbids scripts and connections |
+| The report | Files on this machine | Other users of this machine | Reading what is known about the servers | The page and the last answers can be read by their owner only, also when an older file was open to others |
 | The other servers in the report | A server that is slow or never stops | Server to user | One server holds up the run or fills the memory | A time limit for each server, 16 MiB of answer, and 64 KiB of messages. ssh is ended with everything it started |
 | The facts | Files of users on the server, such as a crontab | User of the server to its report | Text that looks like another section | The mark is random for every connection |
 | Other servers | The name in the list | List to ssh | A name that is an option of ssh | Names that start with `-` or hold spaces or control characters are refused, and `--` stands before the name |
 | The keys of the user | The connection | Server to user | A server uses the forwarded agent, or an open port of the configuration | Forwarding of agent, display and ports is turned off for every connection |
 | The identity of a server | The host key | Network | Somebody in between | The options about host keys are never set, so ssh refuses as it does for the user. Without a terminal no question can be answered by accident, also not that of a jump host |
-| The server | The script | User to server | A change of the server | Only commands that read. No program gets a temporary file. The tests compare the files of the server before and after |
+| The server | The script | User to server | A change of the server | Only commands that read, with their caches and logs turned off. The lab compares the files of the server before and after |
 
 Out of scope:
 
@@ -63,6 +72,12 @@ Linux and macOS, x86-64 and ARM64, with OpenSSH. Servers with Linux and a POSIX 
 
 | Budget | Target | Measured by |
 |---|---|---|
-| Start, `--version` | under 50 ms | by hand, 100 runs |
-| One server on the local network | under 5 s, of which under 0.1 s here | the lab |
-| Memory for 50 servers | under 200 MB | the lab |
+| Start, 99th percentile of 100 runs of `--version` | under 50 ms | `TestBudgets` in `lab` |
+| A report about 50 servers whose answers are there at once, with the page | under 5 s and 200 MB | `TestBudgets` in `lab` |
+| One server on the local network | under 5 s | by hand |
+
+On an Apple M4 Max the start takes 7 ms, 50 servers take 0.3 s and 27 MB, and a Debian server in a container takes 0.9 s.
+
+## Design tokens
+
+`internal/page/page.css` defines them at the top. The page has no script, no font and no image of its own.

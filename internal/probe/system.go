@@ -8,6 +8,9 @@ import (
 	"github.com/umpty/fleetnote/internal/support"
 )
 
+// none is what several programs answer when there is nothing.
+const none = "none"
+
 func operatingSystem(section *section) *server.System {
 	names := lines(section.main())
 	release := settings(section.item("release"))
@@ -18,7 +21,7 @@ func operatingSystem(section *section) *server.System {
 		Name:      safe.Line(release["PRETTY_NAME"]),
 		Container: safe.Line(firstLine(section.item("container"))),
 	}
-	if system.Container == "none" {
+	if system.Container == none {
 		system.Container = ""
 	}
 

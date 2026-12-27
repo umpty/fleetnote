@@ -17,32 +17,101 @@ Run the same command again to update. With Homebrew: `brew install umpty/tap/fle
 ## Usage
 
 ```sh
-fleetnote web1 db1
+fleetnote web1 cache1
 ```
 
 ```
-web1  Debian GNU/Linux 13.8 (trixie), aarch64, up 43 days, as ops, without root
-  support       until 2030-06-30, by the LTS team from 2028-08-09
-  disk          / 50% of 205 GiB
-  memory        4.1 GiB of 7.7 GiB left, swap 822 MiB of 1024 MiB left
+web1  Debian GNU/Linux 12.15 (bookworm), x86_64, up 43 days, as root
+  fault         broken.service failed 3 hours ago
+  notice        10 updates for security wait
+  changed       mallory may log in
+  changed       mallory is an administrator by group sudo
+  since         2026-12-20 00:25 UTC
+  support       until 2028-06-30, by the LTS team from 2026-07-11
+  updates       10 waiting, 10 for security, list of 10 minutes ago
+  restart       not needed
+  certificates  shop.example until 2028-01-31
+  jobs          15 scheduled jobs, 1 failed service
+  disk          / 47% of 205 GiB
+  memory        3.4 GiB of 7.7 GiB left, swap 791 MiB of 1.0 GiB left
+  containers    none
+  ports         22/tcp sshd, 443/tcp nginx; only local 25/tcp exim4, 8080/tcp nginx
+  users         root (1 key), ops (1 key), mallory (group sudo, no key)
+  backup        restic.timer 9 hours ago
 
-db1  Alpine Linux v3.20, x86_64, up 213 days, as root
+cache1  Alpine Linux v3.20, x86_64, up 213 days, as ops, without root
   fault         support ended on 2026-04-01
-  fault         /var is 97% full
+  changed       nothing since 2026-12-20 00:25 UTC
   support       until 2026-04-01
-  disk          / 41% of 20 GiB, /var 97% of 40 GiB
-  memory        1.2 GiB of 4.0 GiB left
+  updates       8 waiting, apk does not tell which are for security, list of 9 hours ago
+  ...
+  not read      crontabs of other users, programs behind some ports, keys of root, passwords and rules for sudo: it needs root
 
-2 servers, 1 with a fault
+2 servers, 2 with a fault
 ```
 
-A server is a name that `ssh` knows. Your configuration, agent, jump hosts and known host keys are used as they are.
+A server is a name that `ssh` knows. Your configuration, agent, jump hosts and known host keys are used as they are, so what works with `ssh web1` works here. Nothing is asked: a key has to be in the agent or free of a password.
 
-`fleetnote --help` describes every option, and `fleetnote --show-script` prints exactly what a server is asked to run.
+As one HTML page, or for programs:
+
+```sh
+fleetnote --html servers.html
+fleetnote --json | jq -r '.servers[] | select(.restart.needed) | .name'
+```
+
+The page is one file. It loads nothing, runs nothing and is readable by you only. [docs/json.md](docs/json.md) describes the JSON.
+
+Every Monday from cron, with a mail only when a server could not be read. cron has no SSH agent, so this takes a key without a password:
+
+```
+0 7 * * 1 "$HOME/.local/bin/fleetnote" --quiet --html "$HOME/servers.html"
+```
+
+`fleetnote --help` describes every option. The exit code says whether the servers were read, and not how they are: 0 for all of them, 3 when one is missing.
+
+### What it reads
+
+| | Where it comes from | Without root |
+|---|---|---|
+| End of support | The release of the system, and a table from [endoflife.date](https://endoflife.date) inside the program | |
+| Updates | The lists of packages that the server has. They are not refreshed, and the report says how old they are | |
+| Restart | The running kernel against the installed ones. On the Red Hat family also what was installed since the start | |
+| Certificates | Files named in the settings of nginx, Apache, HAProxy, Caddy, Postfix and Dovecot, the store of certbot, and what ports 443, 465, 636, 853, 993, 995 and 8443 show | Those in closed files only when a port shows them |
+| Jobs | Failed services and timers of systemd, failed services of OpenRC, crontabs, and the folders such as `cron.daily` | Not the crontabs of others |
+| Containers | Docker and Podman | Docker for members of its group, Podman its own |
+| Ports | The kernel | Not the programs of others |
+| Users | Accounts with a login shell, their keys, groups and passwords | Not the keys and passwords of others |
+| Backup | Timers named after a backup program, and paths that you name | Not what is in closed folders |
+
+What could not be read is named, and never counted as none.
+
+Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, keys that lie elsewhere than in `.ssh`, firewalls, and file systems on the network.
+
+Updates are read with apt, dnf, apk and pacman. Every other Linux is read without them. It is tested on Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Rocky Linux 9, CentOS Stream 10, Fedora 44, Amazon Linux 2023, Alpine 3.20 to 3.25, Arch and openSUSE Leap 16.
+
+### What it does on a server
+
+It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror and never uses sudo. It leaves two traces: `rpm` and `podman` touch the lock files beside their databases when root asks them something. And the login is recorded like any other. The certificate check opens connections from the server to its own ports.
+
+A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and a slow one does not hold up the others.
+
+### What it never shows
+
+The arguments and variables of a job, because they often hold a password. Only the programs that a job starts are named. Hashes of passwords and private keys do not leave the server.
 
 ## Configuration
 
-Write your servers in `~/.config/fleetnote/hosts`, or on macOS in `~/Library/Application Support/fleetnote/hosts`, one on each line. Then `fleetnote` reads them all.
+Write your servers in `~/.config/fleetnote/hosts`, on macOS in `~/Library/Application Support/fleetnote/hosts`, one on each line. Then `fleetnote` reads them all.
+
+```
+web1 site=www.example.org site=shop.example.org
+db1 backup=/srv/dumps
+ops@10.0.0.7
+```
+
+`site=` names a site whose certificate is asked for, which a proxy in a container needs. `backup=` names a file or folder, and the newest file in it counts as the last backup.
+
+The last answer of each server is kept in `~/.local/state/fleetnote`, on macOS in `~/Library/Application Support/fleetnote`, readable by you only. The next report is compared with it. `--no-save` leaves it as it was.
 
 ## Development
 

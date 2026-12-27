@@ -29,6 +29,11 @@ getent group sudo > /dev/null || admins=wheel
 groupadd -f "$admins"
 useradd -m -s /bin/sh -G "$admins" boss
 useradd -m -s /bin/sh ruled
+useradd -m -s /bin/sh grouped
+groupadd keepers
+usermod -aG keepers grouped
+echo '%keepers ALL=(ALL) ALL' > /etc/sudoers.d/keepers
+chmod 440 /etc/sudoers.d/keepers
 useradd -m -s /bin/sh gone
 useradd -m -s "$(command -v nologin || echo /sbin/nologin)" robot
 echo 'boss:a long password for a test' | chpasswd
@@ -64,6 +69,21 @@ http {
   }
 }
 END
+
+# The settings of servers that do not run here, in the forms that their manuals show.
+mkdir -p /etc/haproxy/certs /etc/caddy /etc/postfix /etc/dovecot/conf.d /etc/httpd/conf.d /etc/apache2/sites-enabled /etc/apache2/sites-available
+for name in proxy1 proxy2 mail1 mail2 mail3 imap1 imap2 web1 web2 caddy1 unused; do
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "/etc/lab/$name.key" -out "/etc/lab/$name.pem" -days 90 -subj "/CN=$name.example"
+done
+cat /etc/lab/proxy1.pem /etc/lab/proxy1.key > /etc/haproxy/certs/proxy1.pem
+printf 'frontend web\n    bind :443 ssl crt /etc/haproxy/certs/ alpn h2\n    bind *:8443 ssl crt /etc/lab/proxy2.pem\n' > /etc/haproxy/haproxy.cfg
+printf 'smtpd_tls_cert_file = /etc/lab/mail1.pem\nsmtpd_tls_chain_files = /etc/lab/mail2.pem, /etc/lab/mail3.pem\nmyhostname=x\n' > /etc/postfix/main.cf
+printf 'ssl_cert = </etc/lab/imap1.pem\n' > /etc/dovecot/conf.d/10-ssl.conf
+printf 'ssl_server_cert_file = /etc/lab/imap2.pem\n' > /etc/dovecot/dovecot.conf
+printf '<VirtualHost *:443>\n  ServerName www.web1.example:443\n  SSLCertificateFile "/etc/lab/web1.pem"\n</VirtualHost>\n' > /etc/httpd/conf.d/web.conf
+printf '  sslcertificatefile /etc/lab/web2.pem\n  #SSLCertificateFile /etc/lab/unused.pem\n' > /etc/apache2/sites-enabled/web.conf
+printf 'SSLCertificateFile /etc/lab/unused.pem\n' > /etc/apache2/sites-available/unused.conf
+printf 'caddy1.example, https://www.caddy1.example {\n\ttls /etc/lab/caddy1.pem /etc/lab/caddy1.key\n}\n' > /etc/caddy/Caddyfile
 
 printf 'one\n' > /srv/dumps/old.sql
 touch -d '2026-01-02 03:04:05' /srv/dumps/old.sql

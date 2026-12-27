@@ -185,6 +185,14 @@ func TestDecidesAboutARestart(t *testing.T) {
 			`{"needed":true,"reasons":["kernel 6.12.13-0-lts is installed and 6.12.5-0-lts is running"]}`,
 		},
 		{
+			"newer kernel of rpm", system("5.14.0-503.11.1.el9_5.x86_64", "#1"),
+			"\n@> modules\n5.14.0-503.11.1.el9_5.x86_64\n5.14.0-570.12.1.el9_6.x86_64\n",
+			`{"needed":true,"reasons":["kernel 5.14.0-570.12.1.el9_6.x86_64 is installed and 5.14.0-503.11.1.el9_5.x86_64 is running"]}`,
+		},
+		{
+			"kernel from outside", system("6.10.11-provider", "#1"), "\n@> modules\n5.14.0-503.11.1.el9_5.x86_64\n", "null",
+		},
+		{
 			"packages of rpm", system("5.14.0-1.el9.x86_64", "#1"),
 			"\n@> modules\n5.14.0-1.el9.x86_64\n\n@> since\n1798290000 systemd 252-1.x86_64\n1798200000 glibc 2.34-1.x86_64\nnoise\n",
 			`{"needed":true,"reasons":["systemd 252-1.x86_64 was installed after the start"]}`,
@@ -207,7 +215,7 @@ func TestDoesNotDecideAboutTheRestartOfAContainer(t *testing.T) {
 	equal(t, "unread", got.Unread, `[{"what":"restart","why":"a container runs the kernel of its host"}]`)
 
 	equal(t, "restart", read(t, container+"\n@= restart\nrequired\n"+tail).Restart, `{"needed":true,"reasons":["the system asks for it"]}`)
-	equal(t, "unread", read(t, head+"\n@= restart\n"+tail).Unread, `[{"what":"restart","why":"no installed kernel was found"}]`)
+	equal(t, "unread", read(t, head+"\n@= restart\n"+tail).Unread, `[{"what":"restart","why":"the running kernel is not one that is installed here"}]`)
 }
 
 func TestReadsJobs(t *testing.T) {
@@ -486,6 +494,8 @@ e:5:5:/e:/bin/sh
 permitrootlogin prohibit-password
 passwordauthentication no
 kbdinteractiveauthentication yes
+authorizedkeysfile %h/.ssh/authorized_keys .ssh/authorized_keys2 /etc/keys/%u
+authorizedkeyscommand /usr/bin/ask --token secret
 
 @! keys root
 
@@ -506,7 +516,9 @@ kbdinteractiveauthentication yes
 
 	equal(t, "ssh", got.SSH, `{"passwords":true,"root":"prohibit-password"}`)
 	equal(t, "unread", got.Unread, `[{"what":"keys of root, a, b, c, d and others","why":"it needs root"},`+
-		`{"what":"passwords and rules for sudo","why":"it needs root"}]`)
+		`{"what":"passwords and rules for sudo","why":"it needs root"},`+
+		`{"what":"keys in /etc/keys/%u","why":"only .ssh in the home of each user is looked at"},`+
+		`{"what":"keys from /usr/bin/ask","why":"only .ssh in the home of each user is looked at"}]`)
 }
 
 func TestReadsBackups(t *testing.T) {
