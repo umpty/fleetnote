@@ -275,7 +275,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0, free: given.ways.exempt || rule.free(given.ways.free), whom: rule.whom(given.ways.become)}
+	as := rule.permit(given, asRoot == certainly)
 
 	for i := range rule.What {
 		as.command = rule.What[i].name()
@@ -287,6 +287,14 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		case as.command != listing && !rule.givesNothing(given.who, given.ways.become):
 			given.give(as)
 		}
+	}
+}
+
+// permit holds what all commands of a rule have in common.
+func (c *commands) permit(given *grant, asRoot bool) permit {
+	return permit{
+		as: c.become(), whom: c.whom(given.ways.become), asRoot: asRoot, onlyRoot: c.onlyRoot(given.ways.become), grouped: len(c.AsGroups) > 0,
+		free: given.ways.exempt || c.free(given.ways.free),
 	}
 }
 

@@ -16,6 +16,7 @@ const (
 )
 
 const (
+	asksAgain  = `{"authenticate":true}`
 	oneCommand = `{"command":"/bin/id"}`
 	anEditor   = `{"command":"sudoedit"}`
 	ofTarget   = `{"Options":[{"targetpw":true}]}`
@@ -172,8 +173,8 @@ func TestNamesWhatItDoesNotUnderstandInARule(t *testing.T) {
 	for _, test := range []struct{ commands, options, defaults, admin, unread string }{
 		{anEditor, "", "", edits, ""},
 		{`{"command":"sudoedit"},{"command":"/bin/id"}`, "", "", edits + ", " + partly, ""},
-		{anEditor, `{"authenticate":true}`, `{"Options":[{"targetpw":true},{"exempt_group":"docker"}]}`, edits + " with the password of root", ""},
-		{anEditor, `{"authenticate":true}`, `{"Options":[{"targetpw":true},{"exempt_group":"sudo"}]}`, edits, ""},
+		{anEditor, asksAgain, `{"Options":[{"targetpw":true},{"exempt_group":"docker"}]}`, edits + " with the password of root", ""},
+		{anEditor, asksAgain, `{"Options":[{"targetpw":true},{"exempt_group":"sudo"}]}`, edits, ""},
 		{`{"command":"sudoedit /etc/motd"}`, "", "", partly, ""},
 		{anEditor, "", ofTarget, edits + " with the password of root", ""},
 		{anEditor, `{"authenticate":false}`, ofTarget, edits, ""},
@@ -309,7 +310,7 @@ func TestKnowsWhosePasswordSudoAsksFor(t *testing.T) {
 		{"taken back", "", `{"Options":[{"targetpw":true}]},{"Binding":[{"username":"carl"}],"Options":[{"targetpw":false}]}`, "", viaSudo},
 		{"without a password", free, ofTarget, "", viaSudo},
 		{"without a password by a setting", "", `{"Options":[{"targetpw":true},` + free + `]}`, "", viaSudo},
-		{"with a password after all", `{"authenticate":true}`, `{"Options":[{"targetpw":true},` + free + `]}`, "", asRoot},
+		{"with a password after all", asksAgain, `{"Options":[{"targetpw":true},` + free + `]}`, "", asRoot},
 		{"of a group that is let off", "", `{"Options":[{"targetpw":true},{"exempt_group":"sudo"}]}`, "", viaSudo},
 		{"of the one to become", "", `{"Options":[{"runaspw":true}]}`, "", asRoot},
 	} {
