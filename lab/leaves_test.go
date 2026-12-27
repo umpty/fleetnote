@@ -26,8 +26,8 @@ var allowed = map[string]*regexp.Regexp{
 	"the clock and the network keep their state": regexp.MustCompile(
 		`^file (/var/lib/(chrony|NetworkManager|dhcpcd|dhcp)|/run/(NetworkManager|chrony|chrony-dhcp|systemd/(netif|timesync|resolve)))(/.*)?$`,
 	),
-	"the terminal of the one who looks":                             regexp.MustCompile(`^file /dev/(pts(/.*)?|ptmx|null|tty|console|ttyS0)$`),
-	"systemd-userdbd replaces the workers that answered at a login": regexp.MustCompile(`^process .* systemd-userwork: `),
+	"the terminal of the one who looks":                     regexp.MustCompile(`^file /dev/(pts(/.*)?|ptmx|null|tty|console|ttyS0)$`),
+	"systemd replaces the workers that answered at a login": regexp.MustCompile(`^process .* systemd-(userwork|nsresourcework): `),
 }
 
 // A login starts these for a user, and they end some seconds after it.

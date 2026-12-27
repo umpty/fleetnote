@@ -100,13 +100,11 @@ func (i *item) end(rest string) {
 	i.code = number
 	i.ended = true
 
-	if bytes, valid := number64(limit); valid {
-		i.limit = int(min(bytes, answerLimit))
+	// Without a number there is no limit.
+	if bytes, err := strconv.Atoi(limit); err == nil {
+		i.limit = bytes
 	}
 }
-
-// answerLimit is more than any answer can hold.
-const answerLimit = 1 << 30
 
 // The codes that the script gives itself, next to those of the programs that it runs.
 const (

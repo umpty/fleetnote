@@ -1,13 +1,13 @@
 package probe
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/umpty/fleetnote/internal/safe"
@@ -121,8 +121,14 @@ func (r *reader) unreadSettings(item *item) {
 			r.unread("settings in "+safe.Line(rest), "only the usual folders are read")
 		case "closed":
 			code, place, _ := strings.Cut(rest, " ")
-			number, _ := number64(code)
-			r.unread("settings in "+safe.Line(place), cmp.Or(reasonOf(int(min(number, codeStopped))), "it gave an error"))
+
+			// Whatever is not one of the codes counts as an error.
+			number, err := strconv.Atoi(code)
+			if err != nil || number == codeOK {
+				number = codeNothing
+			}
+
+			r.unread("settings in "+safe.Line(place), reasonOf(number))
 		}
 	}
 
