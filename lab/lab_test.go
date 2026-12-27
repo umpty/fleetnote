@@ -260,7 +260,8 @@ func TestServer(t *testing.T) {
 		}
 	}
 
-	if t.Failed() {
+	// Another version may fail at everything, and that is what one wants to see then.
+	if t.Failed() && os.Getenv("LAB_FLEETNOTE") == "" {
 		return
 	}
 
