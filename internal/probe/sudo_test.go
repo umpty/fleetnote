@@ -172,6 +172,8 @@ func TestNamesWhatItDoesNotUnderstandInARule(t *testing.T) {
 	for _, test := range []struct{ commands, options, defaults, admin, unread string }{
 		{anEditor, "", "", edits, ""},
 		{`{"command":"sudoedit"},{"command":"/bin/id"}`, "", "", edits + ", " + partly, ""},
+		{anEditor, `{"authenticate":true}`, `{"Options":[{"targetpw":true},{"exempt_group":"docker"}]}`, edits + " with the password of root", ""},
+		{anEditor, `{"authenticate":true}`, `{"Options":[{"targetpw":true},{"exempt_group":"sudo"}]}`, edits, ""},
 		{`{"command":"sudoedit /etc/motd"}`, "", "", partly, ""},
 		{anEditor, "", ofTarget, edits + " with the password of root", ""},
 		{anEditor, `{"authenticate":false}`, ofTarget, edits, ""},
@@ -200,6 +202,23 @@ func TestNamesWhatItDoesNotUnderstandInARule(t *testing.T) {
 			expectUnread(t, got)
 		} else {
 			expectUnread(t, got, test.unread)
+		}
+	}
+}
+
+func TestAsksThePasswordOfTheLastRule(t *testing.T) {
+	t.Parallel()
+
+	rule := func(option string) string {
+		return `{` + carlOnly + `,` + everywhere + `,"Cmnd_Specs":[{"runasusers":[{"username":"root"}],"Options":[` + option + `],"Commands":[` + anEditor + `]}]}`
+	}
+
+	for rules, want := range map[string]string{
+		rule(`{"authenticate":false}`) + "," + rule(""): "sudo to edit every file with the password of root",
+		rule("") + "," + rule(`{"authenticate":false}`): "sudo to edit every file",
+	} {
+		if admin := read(t, ruled(rules, ofTarget, "")).Users[1].Admin; strings.Join(admin, ", ") != want {
+			t.Errorf("carl is an administrator by %q, want %q", admin, want)
 		}
 	}
 }

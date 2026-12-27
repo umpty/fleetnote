@@ -162,8 +162,8 @@ func (d *defaults) has(name string) bool {
 type ways struct {
 	// password is the user whose password is asked for, and empty for that of the user who asks.
 	password string
-	// free says that none is asked for.
-	free bool
+	// free says that none is asked for unless a rule says otherwise, and exempt that no rule can ask for one.
+	free, exempt bool
 	// become is the user that somebody becomes without naming one.
 	become string
 	doubts []string
@@ -193,7 +193,7 @@ func (l *ruleList) ways(one *person) ways {
 	found.password = set.password()
 
 	if exempt := set.names[exemptGroup]; exempt != "" && one.is(&member{Group: exempt}) == certainly {
-		found.free = true
+		found.exempt = true
 	}
 
 	return found

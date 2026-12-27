@@ -275,7 +275,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0, free: rule.free(given.ways.free), whom: rule.whom(given.ways.become)}
+	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0, free: given.ways.exempt || rule.free(given.ways.free), whom: rule.whom(given.ways.become)}
 
 	for i := range rule.What {
 		as.command = rule.What[i].name()
@@ -547,17 +547,18 @@ func (g *grant) rights() []string {
 		return append(found, "sudo"+asked[g.free])
 	}
 
-	isEditor := func(one permit) bool { return one.command == editor && one.asRoot }
+	edits, more := "", ""
 
-	if at := slices.IndexFunc(g.allowed, isEditor); at >= 0 {
-		found = append(found, "sudo to edit every file"+asked[g.allowed[at].free])
+	// The last rule that fits decides about the password.
+	for i := range g.allowed {
+		if one := &g.allowed[i]; one.command == editor && one.asRoot {
+			edits = "sudo to edit every file" + asked[one.free]
+		} else {
+			more = "sudo for some commands"
+		}
 	}
 
-	if slices.ContainsFunc(g.allowed, func(one permit) bool { return !isEditor(one) }) {
-		found = append(found, "sudo for some commands")
-	}
-
-	return found
+	return slices.DeleteFunc(append(found, edits, more), func(way string) bool { return way == "" })
 }
 
 // asked names the one whose password sudo asks for when a rule is not free of that, and it is somebody else.
