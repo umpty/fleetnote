@@ -23,7 +23,7 @@ type ruleList struct {
 	defaults []defaults
 	aliases  aliases
 	host     host
-	root     person
+	root     *person
 	now      time.Time
 }
 
@@ -126,7 +126,7 @@ func isNumber(text string, number uint64) bool {
 }
 
 // sudoers reads the rules as root. Those of which nobody here can tell whether they hold are named with the users.
-func (r *reader) sudoers(section *section, root person) ruleList {
+func (r *reader) sudoers(section *section, root *person) ruleList {
 	if section.find("doas") != nil {
 		r.unread("rules for doas", "they are not read")
 	}

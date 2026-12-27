@@ -422,13 +422,7 @@ func (r *reader) dnf5Lists(said map[string]*item, found *server.Updates) bool {
 		return false
 	}
 
-	addresses := map[string]string{}
-
-	for _, line := range lines(said["addresses"].text()) {
-		id, address, _ := strings.Cut(line, " ")
-		addresses[id] = address
-	}
-
+	addresses := pairs(said["addresses"])
 	lists := map[string]time.Time{}
 
 	for _, line := range lines(said["times"].text()) {
@@ -460,6 +454,18 @@ func (r *reader) dnf5Lists(said map[string]*item, found *server.Updates) bool {
 	}
 
 	return true
+}
+
+// pairs reads lines with a name and what belongs to it.
+func pairs(item *item) map[string]string {
+	found := map[string]string{}
+
+	for _, line := range lines(item.text()) {
+		name, rest, _ := strings.Cut(line, " ")
+		found[name] = rest
+	}
+
+	return found
 }
 
 type upgrade struct {

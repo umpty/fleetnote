@@ -256,7 +256,7 @@ func (l *ruleList) bound(each *defaults, one *person) answer3 {
 
 	who := one
 	if each.become {
-		who = &l.root
+		who = l.root
 	}
 
 	return decide(each.For, func(bound *member) answer3 {

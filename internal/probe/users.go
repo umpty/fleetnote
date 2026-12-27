@@ -83,7 +83,7 @@ func (r *reader) users() {
 		found[i] = server.User{Name: people[i].name, ID: number, Shell: safe.Line(cmp.Or(people[i].shell, "/bin/sh")), Keys: keys[people[i].name]}
 	}
 
-	r.rights(section, groups.root(all), people, found)
+	r.rights(section, new(groups.root(all)), people, found)
 	r.passwords(section, found)
 	r.sshd(section, people, found)
 
@@ -95,7 +95,7 @@ func (r *reader) users() {
 }
 
 // rights adds what the rules for sudo and the groups give to each user, and names those for whom it is not certain.
-func (r *reader) rights(section *section, root person, people []person, found []server.User) {
+func (r *reader) rights(section *section, root *person, people []person, found []server.User) {
 	rules := r.sudoers(section, root)
 	rules.docker = r.dockerGroups(section)
 	doubts := map[string][]string{}

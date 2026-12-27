@@ -11,6 +11,10 @@ const (
 	token        = "t0ken"
 	onlyHost     = "dl.example"
 	onlyPackages = "packages.example"
+	noServer     = "a repository"
+	shortHost    = "pk.example"
+	bareHost     = "nexus"
+	madeName     = "nexus_repository_t0ken"
 )
 
 // The path of an address holds a token at some hosts of private packages, and its user and query do at others.
@@ -63,14 +67,14 @@ func TestShowsOnlyTheServerInTheNameOfARepository(t *testing.T) {
 
 	// dnf makes the name of a repository from its address when somebody adds it by that.
 	for id, want := range map[string]string{
-		"packages.example_priv_t0ken_any - -": "a repository", "epel - -": "epel", "epel - https://mirror.example/t0ken/epel": "epel",
+		"packages.example_priv_t0ken_any - -": noServer, "epel - -": "epel", "epel - https://mirror.example/t0ken/epel": "epel",
 		"copr:copr.fedorainfracloud.org:me:it - https://download.copr.example/t0ken": "copr:copr.fedorainfracloud.org:me:it",
-		"t0kenpk.example_x_t0ken made https://user:t0ken@pk.example/x/t0ken":         "pk.example",
-		"nexus_repository_t0ken_el9 made https://nexus/repository/t0ken/el9":         "nexus",
-		"nexus_repository_t0ken_el9 - https://nexus/repository/t0ken/el9":            "nexus",
-		"pk.example_priv_t0ken_el9 made https://pk.example/priv/t0ken/el9":           "pk.example",
+		"t0kenpk.example_x_t0ken made https://user:t0ken@pk.example/x/t0ken":         shortHost,
+		"nexus_repository_t0ken_el9 made https://nexus/repository/t0ken/el9":         bareHost,
+		"nexus_repository_t0ken_el9 - https://nexus/repository/t0ken/el9":            bareHost,
+		"pk.example_priv_t0ken_el9 made https://pk.example/priv/t0ken/el9":           shortHost,
 		"pk.example_8443_priv_t0ken_el9 made https://pk.example:8443/priv/t0ken/el9": "pk.example:8443",
-		"t0kennexus_x made -": "a repository",
+		"t0kennexus_x made -": noServer,
 	} {
 		got := read(t, head+"\n@= updates\n\n@> dnf\nlist baseos 1798200334\nmissing "+id+"\nwhole\n"+tail)
 		if missing := got.Updates.Missing; len(missing) != 1 || missing[0] != want {
@@ -84,10 +88,10 @@ func TestShowsOnlyTheServerInTheNamesOfDnf5(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct{ id, name, address, want string }{
-		{"t0ken_40pk.example_x", "t0ken_40pk.example_x - Created by dnf5 config-manager", "https://user:t0ken@pk.example/x", "pk.example"},
-		{"nexus_repository_t0ken", "nexus_repository_t0ken - Created by dnf5 config-manager", "https://nexus/repository/t0ken", "nexus"},
-		{"nexus_repository_t0ken", "something else", "https://nexus/repository/t0ken", "nexus"},
-		{"nexus_repository_t0ken", "nexus_repository_t0ken - Created by dnf5 config-manager", "", "a repository"},
+		{"t0ken_40pk.example_x", "t0ken_40pk.example_x - Created by dnf5 config-manager", "https://user:t0ken@pk.example/x", shortHost},
+		{madeName, "nexus_repository_t0ken - Created by dnf5 config-manager", "https://nexus/repository/t0ken", bareHost},
+		{madeName, "something else", "https://nexus/repository/t0ken", bareHost},
+		{madeName, "nexus_repository_t0ken - Created by dnf5 config-manager", "", noServer},
 		{"updates", "Fedora - Updates", "", "updates"},
 	} {
 		got := read(t, head+"\n@= updates\n\n@> dnf5\n[{\"id\":\"fedora\",\"name\":\"Fedora\"},{\"id\":\""+test.id+"\",\"name\":\""+test.name+"\"}]\n\n@> addresses\n"+

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/umpty/fleetnote/internal/report"
+	"github.com/umpty/fleetnote/internal/server"
 )
 
 // One program at a time: they all write their coverage to the same file, and two at once get in each other's way.
@@ -23,6 +25,8 @@ import (
 var coverage sync.Mutex
 
 // The stand-in for ssh. It takes the mark out of the script that it gets, and answers by the name of the host.
+//
+//nolint:gosec // no password in it is one
 const ssh = `#!/bin/sh
 while [ "$1" != -- ]; do shift; done
 read -r mark
@@ -55,6 +59,16 @@ case "$2" in
     ;;
   old) healthy | sed 's/13/8/g'; part '= end' ;;
   full) healthy | sed 's/500 400/50 0/'; part '= end' ;;
+  named)
+    healthy
+    part '= updates'
+    part '> dnf'
+    printf 'list baseos 1798200334\n'
+    printf 'missing %s made %s\n' leakDpk.example_x_leakE https://user:leakD@pk.example/x/leakE nexus_repository_leakC_el9 https://nexus/repository/leakC/el9 \
+      pk.example_priv_leakA_el9 https://pk.example/priv/leakA/el9 pk.example_8443_priv_leakB_el9 https://pk.example:8443/priv/leakB/el9
+    printf 'whole\n'
+    part '= end'
+    ;;
   half) healthy; exit 255 ;;
   cut) healthy ;;
   slow) healthy; sleep 1000 ;;
@@ -186,6 +200,44 @@ func TestReportsServers(t *testing.T) {
 			t.Parallel()
 			tool.run(t, "", test.server).expect(t, test.code, test.stdout, test.stderr)
 		})
+	}
+}
+
+// dnf makes the name of a repository out of its address, with the password in it.
+func TestShowsNoPasswordOfARepository(t *testing.T) {
+	t.Parallel()
+
+	tool := build(t)
+	page := filepath.Join(tool.folder, "page.html")
+
+	text := tool.run(t, "", "named", "--html", page).stdout
+	document := tool.run(t, "", "named", "--json").stdout
+
+	stored, err := filepath.Glob(filepath.Join(tool.folder, "fleetnote", "answers", "*.json"))
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored answers = %q, %v", stored, err)
+	}
+
+	files, err := exec.CommandContext(t.Context(), "cat", page, stored[0]).Output()
+	if err != nil {
+		t.Fatalf("cat: %v", err)
+	}
+
+	if all := text + document + string(files); strings.Contains(all, "leak") {
+		t.Errorf("a secret of an address is in\n%s", all)
+	}
+
+	if want := "list of packages nexus, list of packages pk.example, list of packages pk.example:8443: the server does not have it"; !strings.Contains(text, want) {
+		t.Errorf("the report does not say %q:\n%s", want, text)
+	}
+
+	want := []string{"nexus", "pk.example", "pk.example", "pk.example:8443"}
+
+	var found struct {
+		Servers []server.Server `json:"servers"`
+	}
+	if err := json.Unmarshal([]byte(document), &found); err != nil || len(found.Servers) != 1 || !slices.Equal(slices.Sorted(slices.Values(found.Servers[0].Updates.Missing)), want) {
+		t.Errorf("the document does not say %q:\n%s, %v", want, document, err)
 	}
 }
 
