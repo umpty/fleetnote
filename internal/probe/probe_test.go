@@ -3,6 +3,7 @@ package probe_test
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -24,9 +25,9 @@ func moment(t *testing.T, text string) time.Time {
 	return at
 }
 
-// answer writes the sections of a script as a server would, with @ for the mark.
+// answer writes the sections of a script as a server would, with @ at the start of a line for the mark.
 func answer(text string) []byte {
-	return []byte(strings.ReplaceAll("motd\n"+text, "@", mark))
+	return regexp.MustCompile(`(?m)^@([=>!])`).ReplaceAll([]byte("motd\n"+text), []byte(mark+"$1"))
 }
 
 func read(t *testing.T, text string) *server.Server {
@@ -34,7 +35,7 @@ func read(t *testing.T, text string) *server.Server {
 
 	asked := moment(t, "2026-12-27T12:00:00Z")
 
-	found, err := probe.WithMark(mark).Read("web1", answer(text), asked, asked.Add(10*time.Second))
+	found, err := probe.New(nil, nil).WithMark(mark).Read("web1", answer(text), asked, asked.Add(10*time.Second))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -61,7 +62,7 @@ const head = "\n@= login\n1000\nops\n\n@= system\nLinux\n6.12.1\n#1 SMP\nx86_64\
 func TestEveryScriptHasItsOwnMark(t *testing.T) {
 	t.Parallel()
 
-	first, second := probe.New().Script(), probe.New().Script()
+	first, second := probe.New(nil, nil).Script(), probe.New(nil, nil).Script()
 	if first == second || !strings.HasPrefix(first, "mark=fleetnote-") {
 		t.Errorf("two scripts start with %q and %q", first[:40], second[:40])
 	}
@@ -211,7 +212,7 @@ func TestLeavesOutASectionThatBrokeOff(t *testing.T) {
 func TestDoesNotBelieveAMarkInsideALine(t *testing.T) {
 	t.Parallel()
 
-	got := read(t, head+"\n@= memory\nMemTotal: 1000\nx@= end\n")
+	got := read(t, head+"\n@= memory\nMemTotal: 1000\nx"+mark+"= end\n")
 	if got.Complete {
 		t.Error("the answer counts as complete, though the mark is not at the start of a line")
 	}
@@ -228,13 +229,13 @@ func TestRefusesOtherAnswers(t *testing.T) {
 		{"another program", "This account is currently not available.\n", probe.ErrNoAnswer},
 		{"only a login", "\n@= login\n0\nroot\n", probe.ErrNoAnswer},
 		{"another mark", "\nfleetnote-OTHER= login\n0\n\nfleetnote-OTHER= system\nLinux\n\nfleetnote-OTHER= end\n", probe.ErrNoAnswer},
-		{"empty mark", "\n@\n\n@> x\n", probe.ErrNoAnswer},
+		{"empty mark", "\n" + mark + "\n\n@> x\n", probe.ErrNoAnswer},
 		{"another system", "\n@= login\n0\nroot\n\n@= system\nFreeBSD\n\n@= end\n", probe.ErrNotLinux},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := probe.WithMark(mark).Read("web1", answer(test.text), time.Now(), time.Now()); !errors.Is(err, test.want) {
+			if _, err := probe.New(nil, nil).WithMark(mark).Read("web1", answer(test.text), time.Now(), time.Now()); !errors.Is(err, test.want) {
 				t.Errorf("Read = %v, want %v", err, test.want)
 			}
 		})
@@ -246,6 +247,6 @@ func FuzzReadsAnything(f *testing.F) {
 
 	f.Fuzz(func(_ *testing.T, text string) {
 		//nolint:errcheck // any error will do, as long as it comes back
-		_, _ = probe.WithMark(mark).Read("web1", answer(text), time.Now(), time.Now())
+		_, _ = probe.New(nil, nil).WithMark(mark).Read("web1", answer(text), time.Now(), time.Now())
 	})
 }

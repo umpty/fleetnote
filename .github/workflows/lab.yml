@@ -1,0 +1,53 @@
+name: lab
+
+on:
+  pull_request:
+    paths: ["internal/probe/**", "internal/remote/**", "internal/support/**", "lab/**", ".github/workflows/lab.yml"]
+  schedule:
+    - cron: "41 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  systems:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:bullseye-20260713
+          - debian:bookworm-20261104
+          - debian:trixie-20260918
+          - ubuntu:jammy-20260627
+          - ubuntu:noble-20261110
+          - ubuntu:resolute-20261006
+          - almalinux:8
+          - almalinux:9.6-20251117
+          - almalinux:10
+          - rockylinux/rockylinux:9
+          - quay.io/centos/centos:stream10
+          - fedora:44
+          - amazonlinux:2023
+          - alpine:3.20.0
+          - alpine:3.23.4
+          - alpine:3.25.0
+          - archlinux:base-20261122.0.629543
+          - opensuse/leap:16.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go test -tags lab -count 1 -v -run TestServer ./lab
+        env:
+          LAB_IMAGE: ${{ matrix.image }}

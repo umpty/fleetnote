@@ -24,22 +24,39 @@ var ErrNotLinux = errors.New("only Linux is read")
 
 // Questions is the script for one server.
 type Questions struct {
-	mark string
+	mark    string
+	sites   []string
+	backups []string
 }
 
 // New makes questions with a mark that nobody on the server can know, so that no file there can pretend to be an answer.
-func New() Questions {
-	return Questions{mark: "fleetnote-" + rand.Text()}
+// Sites are names to ask certificates for, and backups are paths to look in.
+func New(sites, backups []string) Questions {
+	return Questions{mark: "fleetnote-" + rand.Text(), sites: sites, backups: backups}
 }
 
-// WithMark makes questions with a known mark.
-func WithMark(mark string) Questions {
-	return Questions{mark: mark}
+// WithMark returns the same questions with a known mark.
+func (q Questions) WithMark(mark string) Questions {
+	q.mark = mark
+
+	return q
 }
 
 // Script returns the text to run.
 func (q Questions) Script() string {
-	return "mark=" + q.mark + "\n" + script
+	var text strings.Builder
+
+	text.WriteString("mark=" + q.mark + "\nsites=" + quote(strings.Join(q.sites, " ")) + "\neach_backup() {\n  :\n")
+
+	for _, path := range q.backups {
+		text.WriteString("  backup " + quote(path) + "\n")
+	}
+
+	return text.String() + "}\n" + script
+}
+
+func quote(word string) string {
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 // Read turns the output of the script into what is known about the server.
@@ -66,6 +83,14 @@ func (q Questions) Read(name string, output []byte, asked, answered time.Time) (
 	topics.clock(asked, answered)
 	topics.memory()
 	topics.disks()
+	topics.updates()
+	topics.restart()
+	topics.certificates()
+	topics.jobs()
+	topics.containers()
+	topics.ports()
+	topics.users()
+	topics.backups()
 
 	return found, nil
 }

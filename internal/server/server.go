@@ -18,16 +18,16 @@ type Server struct {
 	Memory   *Memory `json:"memory"`
 	Disks    []Disk  `json:"disks"`
 
-	Updates      *Updates      `json:"updates"`
-	Restart      *Restart      `json:"restart"`
-	Certificates []Certificate `json:"certificates"`
-	FailedUnits  []Unit        `json:"failed_units"`
-	Jobs         []Job         `json:"jobs"`
-	Containers   []Container   `json:"containers"`
-	Ports        []Port        `json:"ports"`
-	Users        []User        `json:"users"`
-	SSH          *SSH          `json:"ssh"`
-	Backups      []Backup      `json:"backups"`
+	Updates      *Updates       `json:"updates"`
+	Restart      *Restart       `json:"restart"`
+	Certificates []*Certificate `json:"certificates"`
+	FailedUnits  []Unit         `json:"failed_units"`
+	Jobs         []Job          `json:"jobs"`
+	Containers   []Container    `json:"containers"`
+	Ports        []Port         `json:"ports"`
+	Users        []User         `json:"users"`
+	SSH          *SSH           `json:"ssh"`
+	Backups      []Backup       `json:"backups"`
 
 	Unread   []Unread  `json:"unread"`
 	Findings []Finding `json:"findings"`
@@ -121,7 +121,9 @@ type Certificate struct {
 	Starts      time.Time `json:"starts"`
 	Ends        time.Time `json:"ends"`
 	Fingerprint string    `json:"fingerprint"`
-	Seen        []string  `json:"seen"`
+	// InUse is false for a certificate that lies in the store of certbot, and that nothing was seen to use.
+	InUse bool     `json:"in_use"`
+	Seen  []string `json:"seen"`
 }
 
 // Unit is a failed service.
@@ -155,13 +157,15 @@ type Container struct {
 	Started *time.Time `json:"started"`
 }
 
-// Port is a socket that waits for others.
+// Port is a port on which somebody can reach a program.
 type Port struct {
-	Protocol string `json:"protocol"`
-	Address  string `json:"address"`
-	Port     int    `json:"port"`
-	Program  string `json:"program,omitempty"`
-	User     string `json:"user,omitempty"`
+	Protocol  string   `json:"protocol"`
+	Port      int      `json:"port"`
+	Addresses []string `json:"addresses"`
+	// Open says that it listens on more than the server itself. A firewall may still be in front of it.
+	Open    bool   `json:"open"`
+	Program string `json:"program,omitempty"`
+	User    string `json:"user,omitempty"`
 }
 
 // User is an account with a login shell.
@@ -169,12 +173,20 @@ type User struct {
 	Name  string `json:"name"`
 	ID    uint64 `json:"id"`
 	Shell string `json:"shell"`
-	Admin bool   `json:"admin"`
+	// Admin is what makes the account an administrator, such as a group.
+	Admin string `json:"admin,omitempty"`
 	// Password is set, locked, none or empty when it is not known.
 	Password string `json:"password,omitempty"`
-	Expired  bool   `json:"expired,omitempty"`
+	Expired  bool   `json:"expired"`
 	Keys     []Key  `json:"keys"`
 }
+
+// The states of a password.
+const (
+	PasswordSet    = "set"
+	PasswordLocked = "locked"
+	PasswordNone   = "none"
+)
 
 // Key is a public key that may log in.
 type Key struct {

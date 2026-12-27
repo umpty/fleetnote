@@ -121,13 +121,13 @@ func writeServer(page *strings.Builder, paint Paint, one *server.Server) {
 		writeRow(page, paint.in(dim, pad(string(fact.Topic))), fact.Text)
 	}
 
-	for i, unread := range one.Unread {
+	for i, reason := range Unread(one) {
 		label := ""
 		if i == 0 {
 			label = "not read"
 		}
 
-		writeRow(page, paint.in(dim, pad(label)), unread.What+": "+unread.Why)
+		writeRow(page, paint.in(dim, pad(label)), strings.Join(reason.Whats, ", ")+": "+reason.Why)
 	}
 }
 

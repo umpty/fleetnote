@@ -1,0 +1,491 @@
+//go:build lab
+
+// Package lab compares every fact with what the system itself says, on real systems in containers.
+//
+// It needs docker, and LAB_IMAGE names the image, such as debian:13.
+package lab_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/umpty/fleetnote/internal/report"
+	"github.com/umpty/fleetnote/internal/server"
+)
+
+type machine struct {
+	id, folder, binary string
+}
+
+func shell(t *testing.T, name string, arguments ...string) string {
+	t.Helper()
+
+	var stderr strings.Builder
+
+	command := exec.CommandContext(context.Background(), name, arguments...)
+	command.Stderr = &stderr
+
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("%s %q: %v\n%s%s", name, arguments, err, output, stderr.String())
+	}
+
+	return strings.TrimRight(string(output), "\n")
+}
+
+// truth runs something on the server without fleetnote.
+func (m machine) truth(t *testing.T, script string) string {
+	t.Helper()
+
+	return shell(t, "docker", "exec", m.id, "sh", "-c", script)
+}
+
+func (m machine) rows(t *testing.T, script string) []string {
+	t.Helper()
+
+	found := strings.Fields(m.truth(t, script))
+	slices.Sort(found)
+
+	return slices.Compact(found)
+}
+
+func start(t *testing.T, arguments ...string) machine {
+	t.Helper()
+
+	image := os.Getenv("LAB_IMAGE")
+	if image == "" {
+		t.Skip("LAB_IMAGE is not set")
+	}
+
+	name := "fleetnote-lab-" + regexp.MustCompile(`\W+`).ReplaceAllString(image, "-")
+	shell(t, "docker", "build", "--quiet", "--build-arg", "BASE="+image, "--tag", name, ".")
+
+	arguments = append([]string{
+		"run", "--detach", "--hostname", "lab", "--publish", "127.0.0.1::22", "--cpus", "1", "--memory", "512m",
+		"--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--env", "container=docker",
+	}, arguments...)
+	id := shell(t, "docker", append(arguments, name)...)
+	t.Cleanup(func() { shell(t, "docker", "rm", "--force", id) })
+
+	made := machine{id: id, folder: t.TempDir()}
+	made.binary = filepath.Join(made.folder, "fleetnote")
+	shell(t, "go", "build", "-o", made.binary, "../cmd/fleetnote")
+	made.connect(t)
+
+	return made
+}
+
+// connect gives a key to the users of the server, and its host key to ssh.
+func (m machine) connect(t *testing.T) {
+	t.Helper()
+
+	key := filepath.Join(m.folder, "key")
+	shell(t, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "lab key", "-f", key)
+	public, err := os.ReadFile(key + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for home, user := range map[string]string{"/root": "root", "/home/ops": "ops"} {
+		m.truth(t, fmt.Sprintf(`mkdir -p %[1]s/.ssh && printf '%%s\nfrom="10.0.0.1",command="echo very-secret-6 ssh-rsa AAAA" %%s\n' '%[3]s' '%[3]s' > %[1]s/.ssh/authorized_keys &&
+			chown -R %[2]s %[1]s/.ssh && chmod 700 %[1]s/.ssh && chmod 600 %[1]s/.ssh/authorized_keys`, home, user, strings.TrimSpace(string(public))))
+	}
+
+	port := shell(t, "docker", "inspect", "--format", `{{(index (index .NetworkSettings.Ports "22/tcp") 0).HostPort}}`, m.id)
+	hostKey := strings.Join(strings.Fields(m.truth(t, "cat /etc/ssh/ssh_host_ed25519_key.pub"))[:2], " ")
+	write(t, filepath.Join(m.folder, "known"), "[127.0.0.1]:"+port+" "+hostKey+"\n")
+	write(t, filepath.Join(m.folder, "config"), fmt.Sprintf(`Host root
+  User root
+Host ops
+  User ops
+Host *
+  HostName 127.0.0.1
+  Port %s
+  IdentityFile %s
+  IdentitiesOnly yes
+  IdentityAgent none
+  UserKnownHostsFile %s
+  GlobalKnownHostsFile /dev/null
+`, port, key, filepath.Join(m.folder, "known")))
+
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+		output, err := exec.Command("ssh", "-F", filepath.Join(m.folder, "config"), "root", "true").CombinedOutput()
+		if err == nil {
+			return
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("ssh: %v\n%s\n%s", err, output, shell(t, "docker", "logs", m.id))
+		}
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// read runs fleetnote, as root and as an ordinary user.
+func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
+	t.Helper()
+
+	const list = "root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n" +
+		"ops backup=/srv/dumps backup=/root/x\n"
+
+	command := exec.Command(m.binary, "--ssh-config", filepath.Join(m.folder, "config"), "--hosts", "-", "--json")
+	command.Env = append(os.Environ(), "HOME="+m.folder, "XDG_CONFIG_HOME="+m.folder, "XDG_STATE_HOME="+m.folder)
+	command.Stdin = strings.NewReader(list)
+	command.Stderr = os.Stderr
+
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("fleetnote: %v\n%s", err, output)
+	}
+
+	var made report.Report
+	if err := json.Unmarshal(output, &made); err != nil {
+		t.Fatal(err)
+	}
+
+	return made.Servers[0], made.Servers[1], string(output)
+}
+
+func same(t *testing.T, what string, got, want any) {
+	t.Helper()
+
+	first, _ := json.Marshal(got)
+	second, _ := json.Marshal(want)
+
+	if string(first) != string(second) {
+		t.Errorf("%s:\n got %s\nwant %s", what, first, second)
+	}
+}
+
+func near(t *testing.T, what string, got, want, tolerance uint64) {
+	t.Helper()
+
+	if max(got, want)-min(got, want) > tolerance {
+		t.Errorf("%s = %d, want %d", what, got, want)
+	}
+}
+
+func TestServer(t *testing.T) {
+	m := start(t)
+	systemd := m.truth(t, "[ -d /run/systemd/system ] && echo yes || true") == "yes"
+
+	if systemd {
+		m.truth(t, "systemctl is-system-running --wait > /dev/null || true; systemctl start restic.service; systemctl start broken.service || true")
+	} else {
+		m.truth(t, "mkdir -p /run/openrc/failed; ln -sf /etc/init.d/nginx /run/openrc/failed/broken")
+	}
+
+	// The first run may find the server still busy with its start. What changes on it is compared after the second.
+	m.read(t)
+	time.Sleep(3 * time.Second)
+
+	m.truth(t, "touch /tmp/before; sleep 1.1")
+
+	root, ops, text := m.read(t)
+	changed := m.truth(t, `find / -xdev -newer /tmp/before ! -path '/proc/*' ! -path '/sys/*' ! -path '/run/*' ! -path '/dev/*' 2> /dev/null |
+		grep -v -e '^/run$' -e '^/var/log/' -e '^/tmp$' -e '^/var/lib/systemd/' -e '^/var/lib/rpm/__db' -e 'rpmdb.sqlite-shm$' -e '^/var/lib/lastlog' || true`)
+	same(t, "changed files", changed, "")
+
+	if m.truth(t, "find /var/log -newer /tmp/before -name 'dnf*' -o -newer /tmp/before -name 'hawkey*' -o -newer /tmp/before -name 'apt*'") != "" {
+		t.Error("a package manager wrote a log")
+	}
+
+	if strings.Contains(text, "very-secret") {
+		t.Errorf("a secret is in the report: %s", regexp.MustCompile(`.*very-secret.*`).FindString(text))
+	}
+
+	for _, one := range []*server.Server{root, ops} {
+		t.Run(one.Name, func(t *testing.T) {
+			system(t, m, one)
+			updates(t, m, one)
+			ports(t, m, one)
+			users(t, m, one)
+			certificates(t, m, one)
+			jobs(t, m, one, systemd)
+			backups(t, one, systemd)
+		})
+	}
+}
+
+func system(t *testing.T, m machine, one *server.Server) {
+	t.Helper()
+
+	same(t, "login", one.Login, server.Login{User: one.Name, Root: one.Name == "root"})
+	same(t, "complete", one.Complete, true)
+
+	id := m.truth(t, `. /etc/os-release; echo "$ID"`)
+	same(t, "system", one.System.ID, id)
+	same(t, "kernel", one.System.Kernel, m.truth(t, "uname -r"))
+	same(t, "architecture", one.System.Architecture, m.truth(t, "uname -m"))
+
+	if one.System.SupportEnds == nil != one.System.Rolling {
+		t.Errorf("no end of support for %s %s", id, one.System.Version)
+	}
+
+	disk := strings.Fields(m.truth(t, "df -Pk / | tail -n 1"))
+	at := slices.IndexFunc(one.Disks, func(disk server.Disk) bool { return disk.Mount == "/" })
+	if at < 0 {
+		t.Fatalf("no / in %+v", one.Disks)
+	}
+
+	const kib, slack = 1024, 200 << 20
+	for i, value := range []uint64{one.Disks[at].Size, one.Disks[at].Used, one.Disks[at].Available} {
+		want, _ := strconv.ParseUint(disk[i+1], 10, 64)
+		near(t, "disk "+disk[i+1], value, want*kib, slack)
+	}
+
+	total, _ := strconv.ParseUint(m.truth(t, `free -b | awk '/^Mem/ { print $2 }'`), 10, 64)
+	near(t, "memory", one.Memory.Total, total, 0)
+
+	available, _ := strconv.ParseUint(m.truth(t, `free -b | awk '/^Mem/ { print $7 }'`), 10, 64)
+	near(t, "available memory", one.Memory.Available, available, 500<<20)
+
+	now, _ := strconv.ParseInt(m.truth(t, "date +%s"), 10, 64)
+	near(t, "clock", uint64(one.Clock.Server.Unix()), uint64(now), 60)
+}
+
+func updates(t *testing.T, m machine, one *server.Server) {
+	t.Helper()
+
+	var all, security []string
+
+	switch {
+	case m.truth(t, "command -v apt-get || true") != "":
+		all = m.rows(t, `apt-get -s dist-upgrade | awk '/^Inst/ && $3 ~ /^\[/ { print $2 }'`)
+		security = m.rows(t, `apt-get -s dist-upgrade | awk '/^Inst/ && $3 ~ /^\[/ && /-[Ss]ecurity/ { print $2 }'`)
+	case m.truth(t, "command -v dnf5 || true") != "":
+		all = m.rows(t, `dnf -q -C check-upgrade | awk 'NF == 3 { print $1 }'`)
+		security = m.rows(t, `dnf -q -C check-upgrade --security | awk 'NF == 3 { print $1 }'`)
+	case m.truth(t, "command -v dnf || true") != "":
+		all = m.rows(t, `dnf -q -C check-update | awk '/^Obsoleting/ { exit } NF == 3 { print $1 }'`)
+		security = m.rows(t, `dnf -q -C check-update --security | awk '/^Obsoleting/ { exit } NF == 3 { print $1 }'`)
+	case m.truth(t, "command -v apk || true") != "":
+		all = m.rows(t, `apk version -l '<' | awk '$2 == "<" { sub(/-[^-]*-r[0-9]*$/, "", $1); print $1 }'`)
+	case m.truth(t, "command -v pacman || true") != "":
+		all = m.rows(t, `pacman -Qu | awk '{ print $1 }'`)
+	default:
+		if one.Updates != nil {
+			t.Errorf("updates = %+v on a system whose package manager is not read", one.Updates)
+		}
+
+		return
+	}
+
+	got, urgent := []string{}, []string{}
+
+	for _, update := range one.Updates.Waiting {
+		got = append(got, update.Name)
+
+		if update.Security {
+			urgent = append(urgent, update.Name)
+		}
+	}
+
+	slices.Sort(got)
+	slices.Sort(urgent)
+	same(t, "updates", got, all)
+	t.Logf("%d updates, %d for security", len(got), len(urgent))
+
+	// A fix that a newer version from elsewhere stands in front of is seen here, and not by apt itself.
+	for _, name := range security {
+		if !slices.Contains(urgent, name) {
+			t.Errorf("the update of %s is not known to be for security", name)
+		}
+	}
+
+	if one.Updates.Manager == "dnf" {
+		same(t, "security updates", urgent, security)
+	}
+
+	if one.Updates.ListedAt == nil || time.Since(*one.Updates.ListedAt) > 12*time.Hour {
+		t.Errorf("list of packages of %v, though the image was just made", one.Updates.ListedAt)
+	}
+}
+
+func ports(t *testing.T, m machine, one *server.Server) {
+	t.Helper()
+
+	want := m.rows(t, `ss -Hltun | awk '{ port = $5; sub(/.*:/, "", port); print port "/" $1 }'`)
+
+	var got []string
+
+	for _, port := range one.Ports {
+		got = append(got, fmt.Sprintf("%d/%s", port.Port, port.Protocol))
+
+		if port.Port == 8080 && port.Open || port.Port == 443 && !port.Open {
+			t.Errorf("open is wrong for %+v", port)
+		}
+
+		if one.Login.Root && (port.Port == 22 && !strings.HasPrefix(port.Program, "sshd") || port.Port == 443 && port.Program != "nginx") {
+			t.Errorf("program is wrong for %+v", port)
+		}
+	}
+
+	slices.Sort(got)
+	same(t, "ports", got, want)
+	same(t, "known ports", []bool{slices.Contains(got, "22/tcp"), slices.Contains(got, "443/tcp"), slices.Contains(got, "8080/tcp")}, []bool{true, true, true})
+}
+
+func users(t *testing.T, m machine, one *server.Server) {
+	t.Helper()
+
+	found := map[string]server.User{}
+	for _, user := range one.Users {
+		found[user.Name] = user
+	}
+
+	if _, robot := found["robot"]; robot || len(found) < 5 {
+		t.Errorf("users = %+v, want those with a shell", one.Users)
+	}
+
+	if !strings.HasPrefix(found["boss"].Admin, "group ") || found["root"].Admin != "root" || found["ops"].Admin != "" {
+		t.Errorf("administrators are wrong in %+v", one.Users)
+	}
+
+	prints := strings.Fields(m.truth(t, "ssh-keygen -lf /home/ops/.ssh/authorized_keys"))
+	if keys := found["ops"].Keys; len(keys) != 2 || keys[0].Fingerprint != prints[1] || keys[1].Fingerprint != prints[1] || keys[0].Comment != "lab key" {
+		t.Errorf("keys = %+v, want two with %s", keys, prints[1])
+	}
+
+	if !one.Login.Root {
+		if found["root"].Keys != nil || found["boss"].Password != "" || one.SSH != nil {
+			t.Errorf("an ordinary user knows too much: %+v, %+v", one.Users, one.SSH)
+		}
+
+		return
+	}
+
+	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
+	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
+	same(t, "keys of nobody", found["boss"].Keys, []server.Key{})
+	same(t, "rule", found["ruled"].Admin, "sudo")
+
+	login := m.truth(t, `"$(command -v sshd)" -T | tr '[:upper:]' '[:lower:]' | awk '$1 == "permitrootlogin" { print $2 }'`)
+	same(t, "login of root", one.SSH.Root, login)
+}
+
+func certificates(t *testing.T, m machine, one *server.Server) {
+	t.Helper()
+
+	found := map[string]*server.Certificate{}
+	for _, certificate := range one.Certificates {
+		found[certificate.Names[0]] = certificate
+	}
+
+	files := map[string]string{"shop.example": "/etc/lab/shop.pem", "other.example": "/etc/lab/other.pem"}
+	if one.Login.Root {
+		files["kept.example"] = "/etc/letsencrypt/live/kept.example/cert.pem"
+	}
+
+	same(t, "number of certificates", len(found), len(files))
+
+	for name, file := range files {
+		print := strings.ToLower(strings.ReplaceAll(m.truth(t, "openssl x509 -noout -fingerprint -sha256 -in "+file+" | sed 's/.*=//'"), ":", ""))
+		ends, err := time.Parse("Jan _2 15:04:05 2006 MST", m.truth(t, "openssl x509 -noout -enddate -in "+file+" | sed 's/.*=//'"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := found[name]
+		if got == nil {
+			t.Errorf("no certificate of %s in %q", name, slices.Collect(maps.Keys(found)))
+
+			continue
+		}
+
+		if got.Fingerprint != print || !got.Ends.Equal(ends) || got.InUse != (name != "kept.example") {
+			t.Errorf("%s = %+v, want %s until %s", name, got, print, ends)
+		}
+
+		if got.InUse && !slices.Contains(got.Seen, "port 443") {
+			t.Errorf("%s was not seen on port 443: %q", name, got.Seen)
+		}
+	}
+}
+
+func jobs(t *testing.T, m machine, one *server.Server, systemd bool) {
+	t.Helper()
+
+	var timers []string
+
+	for _, job := range one.Jobs {
+		if job.Kind == "timer" {
+			timers = append(timers, job.Name)
+		}
+
+		if job.Name == "later.timer" {
+			seconds, _ := strconv.ParseInt(m.truth(t, "cut -d. -f1 /proc/uptime"), 10, 64)
+			if job.Next == nil || job.Next.Before(time.Now().Add(47*time.Hour)) && seconds < 7200 || job.Next.After(time.Now().Add(51*time.Hour)) {
+				t.Errorf("next run of %s is %v", job.Name, job.Next)
+			}
+		}
+	}
+
+	cron := slices.ContainsFunc(one.Jobs, func(job server.Job) bool {
+		return job.Kind == "cron" && job.Name == "/usr/bin/true, logger" && job.When == "7 5 * * 1" && job.User == "root"
+	})
+	same(t, "job of the system", cron, true)
+
+	if !systemd {
+		same(t, "failed", one.FailedUnits, []server.Unit{{Name: "broken"}})
+
+		return
+	}
+
+	slices.Sort(timers)
+	same(t, "timers", timers, m.rows(t, `systemctl list-units --type=timer --state=active --plain --no-legend | awk '{ print $1 }'`))
+
+	var failed []string
+	for _, unit := range one.FailedUnits {
+		failed = append(failed, unit.Name)
+
+		if unit.Name == "broken.service" && (unit.Description != "Broken by design" || unit.Since == nil || time.Since(*unit.Since) > time.Hour) {
+			t.Errorf("broken.service = %+v", unit)
+		}
+	}
+
+	slices.Sort(failed)
+	same(t, "failed units", failed, m.rows(t, `systemctl list-units --state=failed --plain --no-legend | awk '{ print $1 }'`))
+}
+
+func backups(t *testing.T, one *server.Server, systemd bool) {
+	t.Helper()
+
+	found := map[string]server.Backup{}
+	for _, backup := range one.Backups {
+		found[backup.Name] = backup
+	}
+
+	if last := found["/srv/dumps"].Last; last == nil || last.Format(time.DateTime) != "2026-02-03 04:05:06" {
+		t.Errorf("/srv/dumps = %v", last)
+	}
+
+	if systemd && (found["restic.timer"].Last == nil || found["restic.timer"].Failed) {
+		t.Errorf("restic.timer = %+v", found["restic.timer"])
+	}
+
+	if one.Login.Root {
+		same(t, "notes", []string{found["/srv/two words"].Note, found["/srv/missing"].Note, found["/root/x"].Note},
+			[]string{"the newest file is empty", "there is nothing at this path", "there is nothing at this path"})
+	} else {
+		same(t, "a closed path", found["/root/x"], server.Backup{Name: "/root/x"})
+	}
+}

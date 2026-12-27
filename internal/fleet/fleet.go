@@ -60,7 +60,7 @@ func (f Fleet) Look(ctx context.Context, all []hosts.Host) []*server.Server {
 }
 
 func (f Fleet) one(ctx context.Context, host hosts.Host) *server.Server {
-	questions := probe.New()
+	questions := probe.New(host.Sites, host.Backups)
 	asked := time.Now()
 	answer, failure := f.Client.Run(ctx, host.Name, questions.Script())
 
