@@ -17,45 +17,56 @@ Run the same command again to update. With Homebrew: `brew install umpty/tap/fle
 ## Usage
 
 ```sh
-fleetnote web1 cache1
+fleetnote db1 web1
 ```
 
 ```
-web1  Debian GNU/Linux 13.8 (trixie), x86_64, up 43 days, as root
-  fault         docker-up is unhealthy
-  notice        a restart is needed: the system asks for it, because of dbus, linux-image-6.12.122+deb13-cloud-amd64; kernel 6.12.122+deb13-cloud-amd64 is installed and 6.12.73+deb13-cloud-amd64 is running
-  changed       mallory may log in
-  changed       mallory is an administrator by group sudo
-  since         2026-12-20 01:11 UTC
-  support       until 2030-06-30, by the LTS team from 2028-08-09
-  updates       none waiting, list of 2 hours ago
+db1  AlmaLinux 9.9 (Chartreuse Bobcat), x86_64, up 4 minutes, as root
+  fault         podman-up is unhealthy
+  notice        a restart is needed: kernel 5.14.0-741.38.1.el9_9.x86_64 is installed and 5.14.0-570.12.1.el9_6.x86_64 is running; dbus 1.12.20-10.el9_9.1.x86_64 was installed after the start and 7 other reasons
+  changed       nothing since 2026-12-27 01:22 UTC
+  support       until 2032-05-31
+  updates       none waiting, list of 3 minutes ago
   restart       needed
-  certificates  shop.example until 2027-03-27
-  jobs          15 scheduled jobs, no failed service
-  disk          / 18% of 12 GiB, /boot/efi 8% of 124 MiB
-  memory        2.5 GiB of 2.9 GiB left
+  certificates  none seen
+  jobs          4 scheduled jobs, no failed service
+  disk          / 13% of 11 GiB, /boot 27% of 960 MiB, /boot/efi 4% of 200 MiB
+  memory        2.4 GiB of 2.9 GiB left
   containers    1 running, 1 not, oldest image quay.io/prometheus/busybox:latest of 9 days ago
-  ports         22/tcp sshd, 443/tcp nginx; only local 53/tcp systemd-resolve, 53/udp systemd-resolve
-  users         root (1 key), mallory (group sudo, 1 key)
-  backup        restic.timer 9 hours ago
-
-cache1  Alpine Linux v3.20, aarch64, up 213 days, as ops, without root
-  fault         support ended on 2026-04-01
-  changed       nothing since 2026-12-20 01:11 UTC
-  support       until 2026-04-01
-  updates       8 waiting, apk does not tell which are for security, list of 9 hours ago
-  restart       not needed
-  certificates  shop.example until 2028-01-31
-  jobs          1 scheduled job, no failed service
-  disk          / 47% of 20 GiB
-  memory        3.4 GiB of 7.7 GiB left
-  containers    none
-  ports         22/tcp, 443/tcp
-  users         root (keys not known), ops (1 key)
+  ports         22/tcp sshd, 111/tcp rpcbind, 111/udp rpcbind; only local 323/udp chronyd
+  users         root (1 key), ops (1 key)
   backup        none seen
-  not read      crontabs of other users, programs behind some ports, keys of root, passwords and rules for sudo, settings of the SSH server: it needs root
+  not read      containers of podman of other users: it tells each user only about its own
+
+web1  Alpine Linux v3.20, aarch64, docker container, as ops, without root
+  fault         support ended on 2026-04-01
+  changed       nothing since 2026-12-27 00:32 UTC
+  support       until 2026-04-01
+  updates       8 waiting, apk does not tell which are for security, list of 11 minutes ago
+  restart       not known
+  certificates  other.example until 2027-01-01, shop.example until 2028-01-31
+  jobs          1 scheduled job, failed services not known
+  disk          / 47% of 205 GiB
+  memory        2.9 GiB of 7.7 GiB left, swap 791 MiB of 1.0 GiB left
+  containers    none
+  ports         22/tcp, 443/tcp; only local 8081/tcp
+  users         root (keys not known), ops (1 key), boss (group wheel, no key), ruled (no key), gone (no key)
+  backup        none seen
+  not read      restart: a container runs the kernel of its host
+                certificates in /etc/letsencrypt/live, certificate /etc/lab/other.pem, programs behind some ports, keys of root, passwords and rules for sudo, settings of the SSH server: it needs root
+                failed services: neither systemd nor OpenRC runs here
 
 2 servers, 2 with a fault
+```
+
+These two are test machines. The first report about a server has no line about changes. Later ones tell what is new:
+
+```
+  changed       8080/tcp was opened
+  changed       8080/tcp (local) was closed
+  changed       mallory may log in
+  changed       mallory is an administrator by group sudo
+  since         2026-12-27 01:25 UTC
 ```
 
 A server is a name that `ssh` knows. Your configuration, agent, jump hosts and known host keys are used as they are, so what works with `ssh web1` works here. Nothing is asked: a key has to be in the agent or free of a password.
