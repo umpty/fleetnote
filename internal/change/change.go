@@ -2,7 +2,6 @@
 package change
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -219,7 +218,9 @@ func (l *list) both(topic server.Topic, before, after []string, isNew, isGone st
 
 func (l *list) jobs(before, after *server.Server) {
 	name := func(one *server.Job) string {
-		return strings.TrimSpace(cmp.Or(one.When+" ", " ") + one.Name + " " + one.User)
+		parts := []string{one.Name, one.When, one.User}
+
+		return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), ", ")
 	}
 
 	gone := "job %s is gone"
