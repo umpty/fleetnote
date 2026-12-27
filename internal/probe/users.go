@@ -184,14 +184,14 @@ func (r *reader) settings(section *section) *server.SSH {
 func (r *reader) otherKeys(files, command string) {
 	const why = "only .ssh in the home of each user is looked at"
 
-	for _, file := range strings.Fields(files) {
+	for file := range strings.FieldsSeq(files) {
 		file = strings.TrimPrefix(file, "%h/")
-		if file != "none" && file != ".ssh/authorized_keys" && file != ".ssh/authorized_keys2" {
+		if file != none && file != ".ssh/authorized_keys" && file != ".ssh/authorized_keys2" {
 			r.unread("keys in "+safe.Line(file), why)
 		}
 	}
 
-	if command != "" && command != "none" {
+	if command != "" && command != none {
 		r.unread("keys from "+safe.Line(cutProgram(command)), why)
 	}
 }
