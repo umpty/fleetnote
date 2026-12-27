@@ -136,7 +136,7 @@ ask() {
   name=$1
   if become -u root /usr/bin/nl; then return; fi
   for command in /usr/bin/nl /usr/bin/tac /usr/bin/wc; do
-    for whom in "-u root" "-u jan" "-u finn" "-u hugo" "-g staff"; do
+    for whom in "-u root" "-u jan" "-u finn" "-u hugo" "-g staff" "-g daemon"; do
       # To become oneself, or to take a group that one has, is nothing.
       case "$whom" in "-u $name") continue ;; esac
       if [ "$whom" = "-g staff" ] && id -nG "$name" | grep -qw staff; then continue; fi

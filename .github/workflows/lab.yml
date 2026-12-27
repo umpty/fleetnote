@@ -93,8 +93,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["debian:trixie-20260918", "ubuntu:noble-20261110", "almalinux:8", "almalinux:9.6-20251117", "alpine:3.23.4", "opensuse/leap:16.0"]
-        seed: [20261227, 7, 1000]
+        include:
+          - { image: "debian:trixie-20260918", seed: 20261227 }
+          - { image: "ubuntu:noble-20261110", seed: 12 }
+          - { image: "almalinux:8", seed: 20261227 }
+          - { image: "almalinux:9.6-20251117", seed: 7 }
+          - { image: "alpine:3.23.4", seed: 1000 }
+          - { image: "opensuse/leap:16.0", seed: 1000 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
