@@ -51,11 +51,14 @@ jobs:
         env:
           LAB_IMAGE: ${{ matrix.image }}
   engines:
+    # One after the other, because all projects share their workers.
+    needs: systems
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 4
       matrix:
         image: ["debian:trixie-20260918", "ubuntu:noble-20261110", "almalinux:9.6-20251117", "fedora:44"]
     steps:
@@ -70,11 +73,13 @@ jobs:
         env:
           LAB_IMAGE: ${{ matrix.image }}
   holders:
+    needs: engines
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 4
       matrix:
         image: ["debian:trixie-20260918", "ubuntu:noble-20261110", "almalinux:9.6-20251117", "fedora:44"]
     steps:
@@ -89,11 +94,13 @@ jobs:
         env:
           LAB_IMAGE: ${{ matrix.image }}
   access:
+    needs: holders
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         include:
           - { image: "debian:trixie-20260918", seed: 20261227 }
@@ -144,11 +151,13 @@ jobs:
         env:
           LENGTH: ${{ github.event_name == 'pull_request' && '3m' || '35m' }}
   machines:
+    needs: access
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         disk:
           - https://cloud.debian.org/images/cloud/trixie/20260220-2394/debian-13-genericcloud-amd64-20260220-2394.qcow2
