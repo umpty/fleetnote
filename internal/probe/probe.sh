@@ -200,8 +200,8 @@ base.read_all_repos()
 base.fill_sack_from_repos_in_cache(load_system_repo=True)
 if any(repo._repo.getMetadataPath("updateinfo") for repo in base.repos.iter_enabled()):
     print("advisories")
-query = base.sack.query().upgrades()
-urgent = set(str(package) for package in query.filter(advisory_type__eqg="security"))
+query = base.sack.query().filterm(upgrades_by_priority=True).filterm(arch__neq=["src", "nosrc"])
+urgent = set(str(package) for package in query.filter(advisory_type__eqg__gt__upgrade="security"))
 urgent = set(name.rsplit("-", 2)[0] + "." + name.rsplit(".", 1)[1] for name in urgent)
 installed = dict(((package.name, package.arch), package.evr) for package in base.sack.query().installed())
 for package in query.latest():
