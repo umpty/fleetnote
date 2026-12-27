@@ -168,9 +168,6 @@ func failedUnits(text string) []server.Unit {
 			Result: safe.Line(block["Result"]),
 			Since:  stamp(block["StateChangeTimestamp"]),
 		}
-		if block["Description"] != block["Id"] {
-			unit.Description = safe.Line(block["Description"])
-		}
 
 		units = append(units, unit)
 	}

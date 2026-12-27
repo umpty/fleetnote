@@ -179,10 +179,11 @@ func (m machine) fleetnote(arguments ...string) *exec.Cmd {
 func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 	t.Helper()
 
-	const list = "root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n" +
-		"ops backup=/srv/dumps backup=/root/x\n"
+	// One after the other: while root is logged in, nobody else can tell who holds the ports of root.
+	const list = "ops backup=/srv/dumps backup=/root/x\n" +
+		"root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n"
 
-	command := m.fleetnote("--hosts", "-", "--json")
+	command := m.fleetnote("--hosts", "-", "--json", "--parallel", "1")
 	command.Stdin = strings.NewReader(list)
 	command.Stderr = os.Stderr
 
@@ -196,7 +197,7 @@ func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 		t.Fatal(err)
 	}
 
-	return made.Servers[0], made.Servers[1], string(output)
+	return made.Servers[1], made.Servers[0], string(output)
 }
 
 func same(t *testing.T, what string, got, want any) {
@@ -223,7 +224,7 @@ func TestServer(t *testing.T) {
 	systemd := m.truth(t, "[ -d /run/systemd/system ] && echo yes || true") == "yes"
 
 	if systemd {
-		m.truth(t, "systemctl is-system-running --wait > /dev/null || true; systemctl start restic.service; systemctl start broken.service || true")
+		m.truth(t, "systemctl is-system-running --wait > /dev/null || true; systemctl start restic.service; systemctl start broken.service || true; systemd-run --quiet /bin/false --password very-secret-11")
 	} else {
 		m.truth(t, "mkdir -p /run/openrc/failed; ln -sf /etc/init.d/nginx /run/openrc/failed/broken")
 	}
@@ -590,7 +591,7 @@ func jobs(t *testing.T, m machine, one *server.Server, systemd bool) {
 	for _, unit := range one.FailedUnits {
 		failed = append(failed, unit.Name)
 
-		if unit.Name == "broken.service" && (unit.Description != "Broken by design" || unit.Since == nil || time.Since(*unit.Since) > time.Hour) {
+		if unit.Name == "broken.service" && (unit.Since == nil || time.Since(*unit.Since) > time.Hour) {
 			t.Errorf("broken.service = %+v", unit)
 		}
 	}

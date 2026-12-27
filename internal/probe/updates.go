@@ -508,6 +508,13 @@ func countRepositories(item *item) int {
 func repositoryIn(line string) string {
 	for word := range strings.FieldsSeq(line) {
 		if strings.Contains(word, "/") {
+			// A name and a password for the repository can be a part of its address.
+			if scheme, rest, isAddress := strings.Cut(word, "://"); isAddress {
+				rest, _, _ = strings.Cut(rest, "?")
+				place, file, _ := strings.Cut(rest, "/")
+				word = scheme + "://" + place[strings.LastIndex(place, "@")+1:] + "/" + file
+			}
+
 			return safe.Line(strings.TrimSuffix(strings.TrimSuffix(word, ":"), "/APKINDEX.tar.gz"))
 		}
 	}

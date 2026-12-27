@@ -1,13 +1,17 @@
 package probe
 
 import (
+	"cmp"
 	"encoding/json"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/umpty/fleetnote/internal/safe"
 	"github.com/umpty/fleetnote/internal/server"
+	"github.com/umpty/fleetnote/internal/words"
 )
 
 const (
@@ -27,6 +31,12 @@ func (r *reader) containers() {
 
 	if section == nil || accounts == nil {
 		return
+	}
+
+	for _, item := range section.items[1:] {
+		if space, isSpace := strings.CutPrefix(item.name, "containerd "); isSpace {
+			r.unread("containers of containerd in "+safe.Line(space), "only those of docker and podman are read")
+		}
 	}
 
 	found, whole := r.dockers(section)
@@ -54,17 +64,40 @@ func (r *reader) podmans(sections ...*section) (found []server.Container, whole 
 	monitors := monitors(sections[0].find("conmon").text())
 	whole = true
 
+	seen := map[string]bool{}
+
 	for _, section := range sections {
 		for _, item := range section.items[1:] {
 			if kind, _, _ := strings.Cut(item.name, " "); kind == enginePodman || kind == "volatile" {
-				containers, valid := r.podman(item, monitors)
+				containers, valid := r.podman(item, monitors, seen)
 				found = append(found, containers...)
 				whole = whole && valid
 			}
 		}
 	}
 
-	return found, whole
+	return found, r.strangers(monitors, seen) && whole
+}
+
+// strangers names the containers that run, and that no file told about. It returns whether there are none.
+func (r *reader) strangers(monitors map[string]monitor, seen map[string]bool) bool {
+	owners := r.names()
+	left := map[string]int{}
+
+	for id, one := range monitors {
+		owner := cmp.Or(owners[one.user], one.user)
+
+		// Those of others are named by itself when the login is not root.
+		if !seen[id] && (r.server.Login.Root || owner == r.server.Login.User) {
+			left[owner]++
+		}
+	}
+
+	for _, owner := range slices.Sorted(maps.Keys(left)) {
+		r.unread(words.Count(left[owner], "running container")+" of podman of "+safe.Line(owner), "none of its files that are looked at tells about it")
+	}
+
+	return len(left) == 0
 }
 
 // dockers returns the containers of docker, and whether these can be all.
@@ -154,15 +187,20 @@ func monitors(text string) map[string]monitor {
 	found := map[string]monitor{}
 
 	for _, line := range lines(text) {
-		words := strings.Fields(line)
+		fields := strings.Fields(line)
 
 		const user, ticks, id, count = 0, 1, 2, 3
-		if len(words) != count {
+		if len(fields) < count {
 			continue
 		}
 
-		if value, valid := number64(words[ticks]); valid {
-			found[words[id]] = monitor{user: words[user], ticks: value}
+		// One whose command does not tell the container still runs one.
+		if fields[id] == "-" {
+			fields[id] += line
+		}
+
+		if value, valid := number64(fields[ticks]); valid {
+			found[fields[id]] = monitor{user: fields[user], ticks: value}
 		}
 	}
 
@@ -183,7 +221,7 @@ type metadata struct {
 }
 
 // podman reads the containers of one user from the files of the storage. Without a file there are none.
-func (r *reader) podman(item *item, monitors map[string]monitor) (found []server.Container, valid bool) {
+func (r *reader) podman(item *item, monitors map[string]monitor, seen map[string]bool) (found []server.Container, valid bool) {
 	_, place, _ := strings.Cut(item.name, " ")
 	owner, folder, _ := strings.Cut(place, " ")
 
@@ -206,11 +244,21 @@ func (r *reader) podman(item *item, monitors map[string]monitor) (found []server
 	built := r.podmanImages(place, owner)
 
 	for _, one := range containers {
+		if seen[one.ID] {
+			continue
+		}
+
 		var about metadata
 
 		// Other programs keep containers in the same storage, without a name that podman gave them.
 		if json.Unmarshal([]byte(one.Metadata), &about) != nil || about.Name == "" {
 			continue
+		}
+
+		seen[one.ID] = true
+
+		if _, known := built[one.Image]; !known && one.Image != "" {
+			r.unread("age of the image of "+safe.Line(about.Name), "it lies in another storage")
 		}
 
 		container := server.Container{

@@ -117,6 +117,13 @@ func (r *reader) unreadSettings(item *item) {
 		switch kind {
 		case "parsed":
 			parsed = true
+		case "vague":
+			what := "certificate " + safe.Line(rest)
+			if rest == "-" {
+				what = "a certificate in the settings"
+			}
+
+			r.unread(what, "the setting is not a plain path")
 		case "outside":
 			r.unread("settings in "+safe.Line(rest), "only the usual folders are read")
 		case "closed":

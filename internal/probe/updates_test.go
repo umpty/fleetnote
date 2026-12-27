@@ -103,7 +103,7 @@ func TestNamesTheListsThatAreMissing(t *testing.T) {
 		{
 			"a repository of apk", head + "\n@= updates\n\n@> apk\nhttps://a.example/main\n# https://no.example\nhttps://a.example/community\n\n@> times\n" +
 				"1798200334 /etc/apk/cache/APKINDEX.1.tar.gz\n1700000000 /etc/apk/cache/APKINDEX.old.tar.gz\n\n@> list\n" +
-				"WARNING: opening from cache https://a.example/community/x86_64/APKINDEX.tar.gz: No such file or directory\n" + tail,
+				"WARNING: opening from cache https://me:secret@a.example/community/x86_64/APKINDEX.tar.gz: No such file or directory\n" + tail,
 			`{"manager":"apk","listed_at":"2026-12-25T12:05:34Z","security_known":false,"missing":["https://a.example/community/x86_64"],` + nothing,
 			[]string{"list of packages https://a.example/community/x86_64: the server does not have it"},
 		},

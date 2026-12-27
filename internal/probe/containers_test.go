@@ -1,6 +1,9 @@
 package probe_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestReadsContainersOfDocker(t *testing.T) {
 	t.Parallel()
@@ -76,6 +79,58 @@ nonsense
 	}
 }
 
+// A container that runs is never missing without a word: its monitor stands among the processes.
+func TestNamesAContainerThatNoFileTellsAbout(t *testing.T) {
+	t.Parallel()
+
+	const (
+		shared = "root /var/lib/containers/storage/overlay-containers"
+		users  = "\n@= users\n\n@> passwd\nroot:x:0:0::/root:/bin/sh\nweb:x:1000:1000::/home/web:/bin/sh\n@. 0\n"
+		stored = `[{"id":"aaa","image":"1","metadata":"{\"image-name\":\"x\",\"name\":\"found\"}"},{"id":"bbb","metadata":"{}"}]`
+	)
+
+	got := read(t, rootHead+"\n@= containers\n\n@> conmon\n0 1 aaa / /\n0 1 bbb - -\n1000 1 ccc - -\n1000 2 - - -\n1000 3 - - -\n77 1 ddd - -\n"+
+		"\n@> podman "+shared+"\n"+stored+"\n\n@> volatile "+shared+"\n"+stored+"\n"+users+tail)
+	if len(got.Containers) != 1 || got.Containers[0].Name != "found" || got.Containers[0].State != "running" {
+		t.Errorf("containers = %+v, want one that is there once", got.Containers)
+	}
+
+	unread := map[string]bool{}
+	for _, one := range got.Unread {
+		unread[one.What+": "+one.Why] = true
+	}
+
+	const why = ": none of its files that are looked at tells about it"
+	for _, want := range []string{
+		"1 running container of podman of root" + why, "3 running containers of podman of web" + why, "1 running container of podman of 77" + why,
+		"age of the image of found: it lies in another storage",
+	} {
+		if !unread[want] {
+			t.Errorf("unread = %+v, want %q", got.Unread, want)
+		}
+	}
+
+	// Nothing that was found is not the same as none.
+	got = read(t, rootHead+"\n@= containers\n\n@> conmon\n1000 1 ccc - -\n"+users+tail)
+	equal(t, "containers", got.Containers, null)
+
+	// An ordinary user is told once that those of others are closed.
+	got = read(t, strings.Replace(head, "ops", "web", 1)+"\n@= containers\n\n@> conmon\n0 1 aaa - -\n1000 1 ccc - -\n\n@> containerd k8s.io\n"+users+tail)
+	if len(got.Unread) < 3 || got.Unread[0].What != "containers of containerd in k8s.io" || got.Unread[1].What != "1 running container of podman of web" {
+		t.Errorf("unread = %+v", got.Unread)
+	}
+}
+
+// The same fault in several files of one storage is one line.
+func TestSaysTheSameThingOnce(t *testing.T) {
+	t.Parallel()
+
+	const place = "web /home/web/.local/share/containers/storage/overlay-containers\n@. 45\n"
+
+	got := read(t, rootHead+"\n@= containers\n\n@= users\n\n@> passwd\n@. 1\n\n@> podman "+place+"\n@> volatile "+place+tail)
+	expectUnread(t, got, "containers of podman of web: a user made it lead to a file of somebody else", "users: it gave an error")
+}
+
 // Nothing may look like no containers when an engine that is there gave no answer.
 func TestDoesNotCallAClosedEngineEmpty(t *testing.T) {
 	t.Parallel()
@@ -91,7 +146,7 @@ func TestDoesNotCallAClosedEngineEmpty(t *testing.T) {
 		{"docker with an error", "\n@> docker\n@. 1\n", null, "containers of docker: it gave no answer"},
 		{"docker too slow", "\n@> docker\n@. 124\n", null, "containers of docker: it gave no answer"},
 		{"docker of a user", "\n@> docker rootless\n", "[]", "containers of docker: some of it runs without root, for one user only"},
-		{"podman closed", "\n@> " + podman + "\n@. 44\n", null, "containers of podman of root: it needs root"},
+		{"podman closed", "\n@> " + podman + "\n@. 44\n", null, "containers of podman of root: it was refused, also to root"},
 		{"podman without sense", "\n@> " + podman + "\n{\n", null, "containers of podman of root: it makes no sense"},
 		{"podman without containers", "\n@> " + podman + "\n@. 46\n", "[]", ""},
 	} {

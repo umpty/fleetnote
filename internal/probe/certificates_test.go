@@ -117,6 +117,9 @@ closed 45 /etc/nginx/conf.d/link.conf
 closed 52 /etc/nginx/huge.conf
 closed x /etc/nginx/x.conf
 outside /srv/web/nginx.conf
+vague $config_directory/mail.pem
+vague data:
+vague -
 parsed
 
 @> file /home/eve/pipe
@@ -155,12 +158,15 @@ parsed
 
 	equal(t, "certificates", got.Certificates, "[]")
 	expectUnread(t, got,
-		"certificates in /etc/letsencrypt: it needs root",
+		"certificates in /etc/letsencrypt: it was refused, also to root",
 		"some settings of web and mail servers: it gave an error",
 		"settings in /etc/nginx/conf.d/link.conf: a user made it lead to a file of somebody else",
 		"settings in /etc/nginx/huge.conf: it is too large",
 		"settings in /etc/nginx/x.conf: it gave an error",
 		"settings in /srv/web/nginx.conf: only the usual folders are read",
+		"certificate $config_directory/mail.pem: the setting is not a plain path",
+		"certificate data:: the setting is not a plain path",
+		"a certificate in the settings: the setting is not a plain path",
 		"certificate /home/eve/pipe: it is not a file",
 		"certificate /home/eve/zero: it is not a file",
 		"certificate /home/eve/link: a user made it lead to a file of somebody else",

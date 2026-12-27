@@ -96,7 +96,7 @@ func (q *Questions) Read(name string, output []byte, asked, answered time.Time) 
 	found.Login = login(said.get("login"))
 	found.System = operatingSystem(system)
 
-	from := reader{server: found, answer: said, digest: q.digest}
+	from := reader{server: found, answer: said, digest: q.digest, said: map[server.Unread]bool{}}
 	from.clock(asked, answered)
 
 	for _, part := range []struct {
@@ -127,6 +127,8 @@ type reader struct {
 	answer answer
 	digest func(text string) string
 	known  map[string]string
+	// said holds what was named as not read, because several parts can have the same fault.
+	said map[server.Unread]bool
 	// topic is the one that is read now.
 	topic server.Topic
 }
@@ -144,7 +146,15 @@ func (r *reader) ids() map[string]string {
 }
 
 func (r *reader) unread(what, why string) {
-	r.server.Unread = append(r.server.Unread, server.Unread{Topic: r.topic, What: what, Why: why})
+	if why == needsRoot && r.server.Login.Root {
+		why = "it was refused, also to root"
+	}
+
+	one := server.Unread{Topic: r.topic, What: what, Why: why}
+	if !r.said[one] {
+		r.said[one] = true
+		r.server.Unread = append(r.server.Unread, one)
+	}
 }
 
 // whole reports whether an item was read to its end. When it was not, what it would have told is named as not read.

@@ -111,7 +111,6 @@ a.service
 @. 0
 @> failed units
 Id=a.service
-Description=A
 Result=exit-code
 StateChangeTimestamp=Sat 2026-12-26 23:58:09 UTC
 @. 0 4194304
@@ -157,7 +156,8 @@ abcdef  -
 sha256:a|2025-01-02T03:04:05.5Z
 @. 0
 @> conmon
-0 40000 aaa
+0 40000 aaa /var/lib/containers/storage /run
+33 40000 bbb - -
 @. 0 0
 @> podman root /var/lib/containers/storage/overlay-containers
 [{"id":"aaa","image":"1","metadata":"{\"image-name\":\"nginx\",\"name\":\"web\"}"}]
@@ -187,13 +187,24 @@ web:none:20000
 @> sudoers
 {"User_Specs":[{"User_List":[{"username":"web"},{"userid":0},{"usergroup":"sudo"}],"Host_List":[{"hostname":"ALL"}],"Cmnd_Specs":[{"runasusers":[{"username":"ALL"}],"Commands":[{"command":"ALL"}]}]}]}
 @. 0 4194304
+@> sudoers become
+{"Defaults":[{"Binding":[{"username":"root"}],"Options":[{"targetpw":true}]}]}
+@. 0 1048576
+@> addresses
+2: eth0    inet 10.2.3.4/16 brd 10.2.255.255 scope global eth0
+@. 0 1048576
+@> other logins
+program dropbear
+file /etc/ssh/other
+option PermitRootLogin
+@. 0
 @> sshd
 permitrootlogin yes
 passwordauthentication yes
 authorizedkeysfile .ssh/authorized_keys /etc/keys/%u
 allowusers web
 @. 0 65536
-@> sshd settings
+@> sshd settings /etc/ssh/sshd_config
 Match User web
 @. 0
 @> keys web
@@ -211,6 +222,7 @@ passwordauthentication no
 @> settings
 closed 45 /etc/nginx/a.conf
 outside /srv/b.conf
+vague $x/a.pem
 parsed
 @. 0 0
 @> file /etc/ssl/a.pem

@@ -164,6 +164,36 @@ func TestKeepsTheSecretOnlyWhenItMay(t *testing.T) {
 	}
 }
 
+// Several first runs at once, such as one for each group of servers, have to agree about the secret.
+func TestMakesOneSecretForAllRuns(t *testing.T) {
+	t.Parallel()
+
+	const runs = 32
+
+	folder := filepath.Join(t.TempDir(), "answers")
+	digests := make(chan string, runs)
+
+	for range runs {
+		go func() {
+			kept, err := store.New(folder, "").Unlock(true)
+			if err != nil {
+				digests <- err.Error()
+
+				return
+			}
+
+			digests <- kept.Digest("x")
+		}()
+	}
+
+	first := <-digests
+	for range runs - 1 {
+		if other := <-digests; other != first {
+			t.Fatalf("two runs have the digests %q and %q", first, other)
+		}
+	}
+}
+
 func TestSaysWhichAnswerIsNotWhole(t *testing.T) {
 	t.Parallel()
 

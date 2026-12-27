@@ -56,44 +56,68 @@ func (r *reader) users() {
 	r.sources(section)
 
 	groups := r.groups(section)
-	rules := r.sudoers(section)
 	keys := r.keys(section)
-
-	found := []server.User{}
 	all := accounts(section.find("passwd").text())
+
+	people := []person{}
 
 	for i := range all {
 		one := &all[i]
-
-		number, valid := number64(one.id)
-		if !one.logsIn() || !valid {
+		if _, valid := number64(one.id); !one.logsIn() || !valid {
 			continue
 		}
 
-		if len(found) == mostRows {
+		if len(people) == mostRows {
 			r.unread("some users", "there are too many")
 
 			break
 		}
 
-		user := server.User{Name: one.name, ID: number, Shell: safe.Line(cmp.Or(one.shell, "/bin/sh")), Keys: keys[one.name]}
-		user.Admin, user.Rules = rules.admin(one, groups.of(one), r)
-		found = append(found, user)
+		people = append(people, groups.person(one))
 	}
 
+	found := make([]server.User, len(people))
+
+	for i := range people {
+		number, _ := number64(people[i].id)
+		found[i] = server.User{Name: people[i].name, ID: number, Shell: safe.Line(cmp.Or(people[i].shell, "/bin/sh")), Keys: keys[people[i].name]}
+	}
+
+	r.rights(section, groups.root(all), people, found)
 	r.passwords(section, found)
-	elsewhere := r.sshd(section, found)
+	r.sshd(section, people, found)
 
 	for i := range found {
 		found[i].Name = safe.Line(found[i].Name)
-
-		// Without a key in the usual place there can still be one elsewhere.
-		if elsewhere && len(found[i].Keys) == 0 {
-			found[i].Keys = nil
-		}
 	}
 
 	r.server.Users = found
+}
+
+// rights adds what the rules for sudo and the groups give to each user, and names those for whom it is not certain.
+func (r *reader) rights(section *section, root person, people []person, found []server.User) {
+	rules := r.sudoers(section, root)
+	doubts := map[string][]string{}
+
+	digest := r.digest
+	if !r.server.Login.Root {
+		digest = nil
+	}
+
+	for i := range people {
+		given := rules.grant(&people[i])
+		found[i].Admin, found[i].Rules = rules.admin(&people[i], &given, digest)
+
+		slices.Sort(given.doubts)
+
+		for _, why := range slices.Compact(given.doubts) {
+			doubts[why] = append(doubts[why], safe.Line(people[i].name))
+		}
+	}
+
+	for _, why := range slices.Sorted(maps.Keys(doubts)) {
+		r.unread("all rules for sudo of "+some(doubts[why]), why)
+	}
 }
 
 // sources names the places outside the files of the server that it takes accounts from, such as a directory. Asking
@@ -136,11 +160,15 @@ func (r *reader) sources(section *section) {
 // groupList holds the names of the groups by their number, and the groups that name a user as a member.
 type groupList struct {
 	names   map[string]string
-	members map[string][]string
+	members map[string][]groupLine
+}
+
+type groupLine struct {
+	name, id string
 }
 
 func (r *reader) groups(section *section) groupList {
-	list := groupList{names: map[string]string{}, members: map[string][]string{}}
+	list := groupList{names: map[string]string{}, members: map[string][]groupLine{}}
 
 	file := section.find("group")
 	if !r.whole(file, "groups") {
@@ -159,7 +187,7 @@ func (r *reader) groups(section *section) groupList {
 
 		for member := range strings.SplitSeq(fields[members], ",") {
 			if member != "" {
-				list.members[member] = append(list.members[member], fields[name])
+				list.members[member] = append(list.members[member], groupLine{fields[name], fields[id]})
 			}
 		}
 	}
@@ -167,14 +195,30 @@ func (r *reader) groups(section *section) groupList {
 	return list
 }
 
-// of returns the names of the groups of an account, the main one first.
-func (g groupList) of(one *account) []string {
-	var found []string
+// person returns an account with all its groups, the main one first.
+func (g groupList) person(one *account) person {
+	found := person{account: one, groupIDs: []string{one.group}}
 	if name := g.names[one.group]; name != "" {
-		found = append(found, name)
+		found.groups = append(found.groups, name)
 	}
 
-	return append(found, g.members[one.name]...)
+	for _, group := range g.members[one.name] {
+		found.groups = append(found.groups, group.name)
+		found.groupIDs = append(found.groupIDs, group.id)
+	}
+
+	return found
+}
+
+// root returns the account that rules for sudo mean when they name nobody to become.
+func (g groupList) root(all []account) person {
+	for i := range all {
+		if all[i].name == rootUser {
+			return g.person(&all[i])
+		}
+	}
+
+	return g.person(&account{name: rootUser, id: "0", group: "0"})
 }
 
 // keys reads the files with keys. A user whose file could not be read to its end has no list, and is named.
@@ -258,7 +302,8 @@ func (r *reader) passwords(section *section, users []server.User) {
 
 	for i := range users {
 		if state, known := states[users[i].Name]; known {
-			users[i].Password = safe.Line(state[0])
+			users[i].Password = map[string]string{"barred": server.PasswordLocked}[state[0]]
+			users[i].Password = cmp.Or(users[i].Password, safe.Line(state[0]))
 			users[i].Expired = r.expired(state[1])
 		}
 	}
@@ -308,7 +353,7 @@ func (r *reader) authorized(file *item, name string) []server.Key {
 		}
 
 		key := server.Key{
-			Kind: safe.Line(kind), Fingerprint: fingerprint(data), Comment: safe.Line(comment), Limited: options != "",
+			Kind: safe.Line(kind), Fingerprint: fingerprint(data), Comment: label(comment), Limited: options != "",
 		}
 		if options != "" {
 			key.Digest = r.digest(options)
@@ -318,6 +363,18 @@ func (r *reader) authorized(file *item, name string) []server.Key {
 	}
 
 	return found
+}
+
+var plainLabel = regexp.MustCompile(`^[A-Za-z0-9][\w.@+:-]*$`)
+
+// label returns the first word of the comment of a key, such as ops@laptop. More of it is not shown, because options
+// that somebody wrote behind the key by mistake are a part of the comment.
+func label(comment string) string {
+	if word, _ := cutWord(comment); plainLabel.MatchString(word) {
+		return safe.Line(word)
+	}
+
+	return ""
 }
 
 func fingerprint(data []byte) string {

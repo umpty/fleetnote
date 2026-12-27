@@ -71,7 +71,7 @@ func full(t *testing.T, name string) *server.Server {
 			{Names: []string{name, "lying around"}, Ends: *before(words.Day), Seen: []string{name}},
 			{Names: []string{name}, Issuer: name, Ends: now().Add(30 * words.Day), InUse: true, SelfSigned: true, Fingerprint: strings.Repeat("ab", 32)},
 		},
-		FailedUnits: []server.Unit{{Name: name, Description: name, Result: name, Since: before(time.Hour)}},
+		FailedUnits: []server.Unit{{Name: name, Result: name, Since: before(time.Hour)}},
 		Jobs:        []server.Job{{Name: name, When: name, User: name, Last: before(time.Hour), Kind: "timer"}},
 		Disks:       []server.Disk{{Mount: name, Device: name, Kind: name, Size: 100, Used: 88, Available: 12}, {Mount: "/iso", Kind: "xfs", Used: 1, ReadOnly: true}},
 		Memory:      &server.Memory{Total: 8 << 30, Available: 2 << 30},

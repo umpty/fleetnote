@@ -168,7 +168,13 @@ func (v *verdict) containers(containers []server.Container) {
 func (v *verdict) users(users []server.User) {
 	for i := range users {
 		one := &users[i]
-		if one.Password == server.PasswordNone {
+		if one.Password != server.PasswordNone {
+			continue
+		}
+
+		if one.SSHPassword != nil && *one.SSHPassword {
+			v.addf(server.Fault, server.TopicUsers, "%s gets in over SSH with an empty password", one.Name)
+		} else {
 			v.addf(server.Notice, server.TopicUsers, "%s has an empty password", one.Name)
 		}
 	}

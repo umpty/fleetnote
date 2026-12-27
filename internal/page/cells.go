@@ -318,7 +318,7 @@ func certificateTable(certificates []*server.Certificate) (heads []string, rows 
 
 func jobTable(one *server.Server) (heads []string, rows [][]entry) {
 	for _, unit := range one.FailedUnits {
-		rows = append(rows, line(strings.TrimSpace(unit.Name+" "+unit.Description), "failed service", "", date(unit.Since), "", unit.Result))
+		rows = append(rows, line(unit.Name, "failed service", "", date(unit.Since), "", unit.Result))
 	}
 
 	for _, job := range one.Jobs {

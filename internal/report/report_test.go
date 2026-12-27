@@ -68,7 +68,7 @@ func full(t *testing.T) *server.Server {
 		Ports: []server.Port{{Port: 22, Protocol: "tcp", Program: "sshd", Open: true}, {Port: 53, Protocol: "udp"}},
 		Users: []server.User{
 			{Name: root, Admin: root},
-			{Name: "ops", Admin: "group sudo", Password: "set", SSHPassword: new(true), Keys: []server.Key{{}, {}}},
+			{Name: "ops", Admin: "group sudo", Password: "set", SSHPassword: new(true), SSHKey: new(false), Keys: []server.Key{{}, {}}},
 			{Name: "old", Password: "none", SSHPassword: new(false), Expired: true, Keys: []server.Key{}},
 		},
 		SSH:     &server.SSH{Limits: []string{"allowusers ops"}},
@@ -97,7 +97,7 @@ func TestWritesAServer(t *testing.T) {
   memory        2.0 GiB of 8.0 GiB left, swap 1.0 GiB of 1.0 GiB left
   containers    1 running, 1 not, oldest image job of 20 days ago
   ports         22/tcp sshd; only local 53/udp
-  users         root (keys not known), ops (group sudo, 2 keys, password also over SSH), old (no key, empty password not over SSH, expired); over SSH with allowusers ops
+  users         root (keys not known), ops (group sudo, 2 keys that SSH does not take, password also over SSH), old (no key, empty password not over SSH, expired); over SSH with allowusers ops
   backup        restic.timer 5 hours ago, /srv there is nothing at this path
   not read      a, c: it needs root
                 b: no answer
