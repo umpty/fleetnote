@@ -21,15 +21,8 @@ func (r *reader) restart() {
 	}
 
 	reasons := r.asked(section)
-	if r.server.System.Container != "" && len(reasons) == 0 {
-		r.unread(topic, "a container runs the kernel of its host")
-
-		return
-	}
-
-	// The code of dpkg-query is 1 when there is no kernel.
-	if packages := section.find("kernels"); packages != nil && packages.fault() != "" && !packages.is(codeNothing) {
-		r.unread(topic, packages.fault())
+	if why := r.undecided(section, reasons); why != "" {
+		r.unread(topic, why)
 
 		return
 	}
@@ -54,6 +47,20 @@ func (r *reader) restart() {
 	}
 
 	r.server.Restart = &server.Restart{Needed: len(reasons) > 0, Reasons: reasons}
+}
+
+// undecided returns why nothing can be said about the kernel.
+func (r *reader) undecided(section *section, reasons []string) string {
+	if r.server.System.Container != "" && len(reasons) == 0 {
+		return "a container runs the kernel of its host"
+	}
+
+	// The code of dpkg-query is 1 when there is no kernel.
+	if packages := section.find("kernels"); packages != nil && !packages.is(codeNothing) {
+		return packages.fault()
+	}
+
+	return ""
 }
 
 // since names the packages that rpm installed after the start, or tells that rpm is there and said nothing. Its code
