@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+table=internal/support/dates.tsv
+new=$(mktemp)
+trap 'rm -f "$new"' EXIT
+
+date -u '+# %Y-%m-%d https://endoflife.date, copyright 2020 endoflife.date contributors, MIT license, see dates.LICENSE' > "$new"
+while read -r id product; do
+  curl -fsS --max-time 30 "https://endoflife.date/api/v1/products/$product" |
+    jq -r --arg id "$id" '
+      .result.releases[]
+      | select(.eolFrom != null)
+      | [$id, (.name | ltrimstr("stream-")), (.eoasFrom // "-"), .eolFrom, (.eoesFrom // "-")]
+      | @tsv' >> "$new"
+done << 'END'
+almalinux almalinux
+alpine alpine-linux
+amzn amazon-linux
+centos centos
+centos-stream centos-stream
+debian debian
+fedora fedora
+ol oracle-linux
+opensuse-leap opensuse
+rhel rhel
+rocky rocky-linux
+ubuntu ubuntu
+END
+if grep -vnE '^(#.*|[a-z-]+	[0-9.]+(	([0-9]{4}-[0-9]{2}-[0-9]{2}|-)){3})$' "$new" >&2; then
+  echo "dates: the lines above are not understood, so the table stays as it is" >&2
+  exit 1
+fi
+cp "$new" "$table"
