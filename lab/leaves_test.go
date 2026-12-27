@@ -115,7 +115,8 @@ func (m machine) leavesNothing(t *testing.T, when string, run func()) {
 		return !strings.Contains(line, ".service") || !strings.Contains(line, " is new: ") || ofLogins.MatchString(line)
 	})
 	if len(started) > 0 {
-		t.Errorf("%s, a run started\n%s", when, strings.Join(started, "\n"))
+		t.Errorf("%s, a run started\n%s\nand the journal says\n%s", when, strings.Join(started, "\n"),
+			m.truth(t, "journalctl --no-pager --since -1min 2> /dev/null | tail -n 80"))
 	}
 
 	var left []string
