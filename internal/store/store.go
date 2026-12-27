@@ -123,6 +123,21 @@ func (s Store) prepare() error {
 	return nil
 }
 
+// Room reports whether a file can be written here, as far as that shows without writing it.
+func Room(path string) error {
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return fmt.Errorf("%s %w", path, errFolder)
+	}
+
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("folder of it: %w", err)
+	}
+
+	return nil
+}
+
+var errFolder = errors.New("is a folder")
+
 const marker = ".part-"
 
 // Write replaces a file in one step. The new one is readable by its owner only, whatever the old one was.

@@ -68,6 +68,18 @@ func TestEveryScriptHasItsOwnMark(t *testing.T) {
 	}
 }
 
+func TestQuotesWhatComesFromTheList(t *testing.T) {
+	t.Parallel()
+
+	script := probe.New([]string{"a.example", "b.example"}, []string{"/srv/it's; id", "/srv/$(id)"}).WithMark(mark).Script()
+	want := "mark=" + mark + "\nsites='a.example b.example'\neach_backup() {\n  :\n" +
+		"  backup '/srv/it'\\''s; id'\n  backup '/srv/$(id)'\n}\n"
+
+	if !strings.HasPrefix(script, want) {
+		t.Errorf("the script starts with\n%s\nwant\n%s", script[:len(want)], want)
+	}
+}
+
 func TestReadsASystem(t *testing.T) {
 	t.Parallel()
 

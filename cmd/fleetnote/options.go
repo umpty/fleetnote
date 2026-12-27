@@ -68,6 +68,7 @@ type settings struct {
 var (
 	errValue    = errors.New("not a value for")
 	errTogether = errors.New("cannot be given together")
+	errOption   = errors.New("arguments")
 )
 
 func parse(arguments []string) (settings, error) {
@@ -96,7 +97,7 @@ func parse(arguments []string) (settings, error) {
 
 			return given, nil
 		} else if err != nil {
-			return given, fmt.Errorf("arguments: %w", err)
+			return given, unknown(err)
 		}
 
 		left := flags.Args()
@@ -117,6 +118,18 @@ func parse(arguments []string) (settings, error) {
 	err := given.check()
 
 	return given, err
+}
+
+// unknown puts the words of the flag package in ours, which knows options with one dash only.
+func unknown(err error) error {
+	text := strings.NewReplacer(
+		"flag provided but not defined: -", "there is no option --",
+		"flag needs an argument: -", "a value is missing after --",
+		" for flag -", " for --",
+		" for -", " for --",
+	).Replace(err.Error())
+
+	return fmt.Errorf("%w: %s", errOption, text)
 }
 
 func (s *settings) check() error {

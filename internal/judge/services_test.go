@@ -72,6 +72,16 @@ func TestJudgesCertificates(t *testing.T) {
 	expect(t, one)
 }
 
+func TestDoesNotTrustTheClockOfTheServer(t *testing.T) {
+	t.Parallel()
+
+	one := healthy()
+	one.Clock.Server = now().Add(-30 * words.Day)
+	one.Certificates = []*server.Certificate{{Names: []string{"a"}, Ends: now().Add(-words.Day), InUse: true, Seen: []string{"port 443"}}}
+
+	expect(t, one, "fault certificates: a ended 24 hours ago (port 443)", "notice clock: the clock is 30 days behind")
+}
+
 func TestJudgesJobs(t *testing.T) {
 	t.Parallel()
 

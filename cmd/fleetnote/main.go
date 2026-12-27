@@ -76,14 +76,26 @@ func run(arguments []string) int {
 	return given.report(servers)
 }
 
-// report asks the servers and writes the report.
-func (s *settings) report(servers []hosts.Host) int {
-	client, err := remote.NewClient(s.config, s.timeout)
-	if err != nil {
-		return failed(err)
+// prepare finds what a report needs, before a minute is spent on reading.
+func (s *settings) prepare() (client remote.Client, kept store.Store, err error) {
+	if s.html != "" && s.html != "-" {
+		if err = store.Room(s.html); err != nil {
+			return client, kept, fmt.Errorf("report: %w", err)
+		}
 	}
 
-	kept, err := s.memory()
+	if client, err = remote.NewClient(s.config, s.timeout); err != nil {
+		return client, kept, fmt.Errorf("start: %w", err)
+	}
+
+	kept, err = s.memory()
+
+	return client, kept, err
+}
+
+// report asks the servers and writes the report.
+func (s *settings) report(servers []hosts.Host) int {
+	client, kept, err := s.prepare()
 	if err != nil {
 		return failed(err)
 	}

@@ -54,6 +54,7 @@ func TestRefusesWhatIsNoServer(t *testing.T) {
 		{"nothing in quotes", `""`, firstLine, hosts.ErrName},
 		{"control character", "web\x1b1", `\x1b`, hosts.ErrName},
 		{"other setting", "web1 port=22", "there are site=NAME", hosts.ErrSetting},
+		{"command in a site", "web1 site=a;id", "a site is a name", hosts.ErrSetting},
 		{"no value", "web1 site=", "site=", hosts.ErrSetting},
 		{"no setting", "web1 web2", "web2", hosts.ErrSetting},
 		{"control character in a value", "web1 backup=/a\x07", firstLine, hosts.ErrSetting},
