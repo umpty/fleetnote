@@ -64,12 +64,8 @@ func (l *list) rights(before, after *server.User) {
 
 	added, gone := onlyIn(after.Admin, before.Admin), onlyIn(before.Admin, after.Admin)
 
-	if len(added) == 0 && len(gone) == 0 {
-		if before.Rules != after.Rules && !unread {
-			l.addf(server.TopicUsers, "%s has other rules for sudo", after.Name)
-		}
-
-		return
+	if len(added)+len(gone) == 0 && before.Rules != after.Rules && !unread {
+		l.addf(server.TopicUsers, "%s has other rules for sudo", after.Name)
 	}
 
 	// The rules were read for the first time, and some groups count only without them.
