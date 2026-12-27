@@ -203,6 +203,8 @@ type grant struct {
 // permit is a command and the users that it can run as.
 type permit struct {
 	command, as string
+	// whom are the users that it can run as.
+	whom []member
 	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with another
 	// group.
 	asRoot, onlyRoot, grouped bool
@@ -273,7 +275,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0, free: rule.free(given.ways.free)}
+	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0, free: rule.free(given.ways.free), whom: rule.whom(given.ways.become)}
 
 	for i := range rule.What {
 		as.command = rule.What[i].name()
@@ -334,7 +336,35 @@ func (g *grant) take(rule *commands, back permit) {
 
 // covers reports whether a rule that forbids a command leaves nothing of an earlier one that allowed it.
 func (c *commands) covers(back, earlier *permit) bool {
-	return everyone(c.As) && (!earlier.grouped || everyone(c.AsGroups)) || back.as == earlier.as || back.asRoot && earlier.onlyRoot
+	users := everyone(c.As) || c.namesAll(earlier.whom)
+
+	return users && (!earlier.grouped || everyone(c.AsGroups)) || back.as == earlier.as || back.asRoot && earlier.onlyRoot
+}
+
+// whom returns the users that the commands run as, also when a setting names the one.
+func (c *commands) whom(become string) []member {
+	if len(c.As) == 0 && len(c.AsGroups) == 0 {
+		return []member{{User: &become}}
+	}
+
+	return c.As
+}
+
+// namesAll reports whether the rule is for each of these users, as far as names tell.
+func (c *commands) namesAll(users []member) bool {
+	return len(users) > 0 && !slices.ContainsFunc(users, func(one member) bool {
+		if one.Negated || one.User == nil || *one.User == "" || *one.User == everybody {
+			return true
+		}
+
+		return decide(c.As, func(member *member) answer3 {
+			if member.User == nil {
+				return unclear
+			}
+
+			return answerOf(*member.User == everybody || strings.EqualFold(*member.User, *one.User))
+		}) != certainly
+	})
 }
 
 // become returns the users and groups that the commands run as, in a form that can be compared.

@@ -234,6 +234,8 @@ func TestFollowsTheRulesInTheirOrder(t *testing.T) {
 		{"one taken back", specs(one + "," + `{"runasusers":[{"username":"ALL"}],"Commands":[{"command":"/bin/id","negated":true}]}`), "", ""},
 		{"one taken back for root", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"userid":0}],"Commands":[{"command":"ALL","negated":true}]}`), "", ""},
 		{"one taken back for another", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"web"}],"Commands":[{"command":"ALL","negated":true}]}`), "", partly},
+		{"taken back from all but root", specs(`{"runasusers":[{"username":"web"}],"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"ALL"},{"username":"root","negated":true}],"Commands":[{"command":"ALL","negated":true}]}`), "", ""},
+		{"left for root", specs(`{"Commands":[{"command":"/bin/id"}]}` + "," + `{"runasusers":[{"username":"ALL"},{"username":"root","negated":true}],"Commands":[{"command":"ALL","negated":true}]}`), "", partly},
 		{"left for a group", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"docker"}],"Commands":[{"command":"ALL"}]}` + "," + nothing), "", partly},
 		{"a group of the user", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"sudo"}],"Commands":[{"command":"ALL"}]}`), "", ""},
 		{"a group more than those of the user", specs(`{"runasusers":[{"username":""}],"runasgroups":[{"usergroup":"sudo"},{"usergroup":"docker"}],"Commands":[{"command":"ALL"}]}`), "", partly},

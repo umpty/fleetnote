@@ -25,7 +25,11 @@ LAB_IMAGE=debian:13 go test -tags lab -count 1 -v -timeout 40m -run TestAccess .
 LAB_DISK=debian-13-genericcloud-amd64.qcow2 go test -tags lab -count 1 -v -run TestRestart ./lab
 ```
 
-`TestServer` builds a server from an image, `lab/setup.sh` puts something of every kind on it, and it is read as root and as an ordinary user. After that it takes things away: mirrors, repositories, the way to systemd, the answer of a port. `TestAccess` writes 45 pairs of rules for sudo and settings for sshd by chance, and compares who gets in and who becomes root with real runs of sudo and real logins. `LAB_SEED=7` gives other ones. `TestHolders` gives ports to every program that starts a service at a connection. `TestEngines` has Docker stopped and Podman in its place. `TestRestart` starts an old image of a disk, reads it before and after its updates and a restart, runs containers on it, and asks `needrestart` and `needs-restarting` as well. A change of `internal/probe/probe.sh` is not done before all are green.
+`TestServer` builds a server from an image, `lab/setup.sh` puts something of every kind on it, and it is read as root and as an ordinary user. After that it takes things away: mirrors, repositories, the way to systemd, the answer of a port. `TestAccess` writes 45 pairs of rules for sudo and settings for sshd by chance, and compares who gets in and who becomes root with real runs of sudo and real logins. `LAB_SEED=7` gives other ones. `TestHolders` gives ports to every program that starts a service at a connection. `TestEngines` has Docker stopped and Podman in its place. `TestRestart` starts an old image of a disk, reads it before and after its updates and a restart, runs containers on it, and asks `needrestart` and `needs-restarting` as well. A change of `internal/probe`, `internal/remote` or `lab` is not done before all are green. The lab takes many workers, so it starts each week and by hand, once, when a pull request is ready:
+
+```sh
+gh workflow run lab.yml --ref <branch>
+```
 
 Around each of these runs `leavesNothing` compares every file with its times, every process and every service. What may differ is in the list `allowed` in `lab/leaves_test.go`, each with its reason. A login may be on that list, a question of the script may not.
 
