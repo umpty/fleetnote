@@ -53,7 +53,7 @@ One goroutine for each server, at most `--parallel` of them at work. Each owns i
 |---|---|---|---|---|
 | The machine and the terminal of the user | The answer of a server and the messages of ssh | Server to user | Escape codes, reversed or invisible text, HTML | Every text is cleaned where it is read. Control characters, invisible ones and those that turn the direction are shown as their code. The page is made by a template that escapes, holds no script, and has a policy that forbids scripts and connections |
 | The report | Files on this machine | Other users of this machine | Reading what is known about the servers | The page and the last answers can be read by their owner only, also when an older file was open to others |
-| The other servers in the report | A server that is slow or never stops | Server to user | One server holds up the run or fills the memory | A time limit for each server and for the work on its answer, 16 MiB of answer, 20,000 rows of a list, and 64 KiB of messages. The largest answer of each kind takes under 2 seconds. ssh is ended with everything it started |
+| The other servers in the report | A server that is slow or never stops | Server to user | One server holds up the run or fills the memory | A time limit for each server and for the work on its answer, 16 MiB of answer, 20,000 rows of a list, and 64 KiB of messages. The largest answer of each kind is read, compared and written in under 5 seconds on a worker of GitHub. ssh is ended with everything it started |
 | The facts | Files of users on the server, such as a crontab | User of the server to its report | Text that looks like another section | The mark is random for every connection |
 | Other servers | The name in the list | List to ssh | A name that is an option of ssh | Names that start with `-` or hold spaces or control characters are refused, and `--` stands before the name |
 | The keys of the user | The connection | Server to user | A server uses the forwarded agent, or an open port of the configuration | Forwarding of agent, display and ports is turned off for the connection to the server. A jump host gets what the configuration says, as with `ssh` |
@@ -80,7 +80,7 @@ Linux and macOS, x86-64 and ARM64, with OpenSSH. Servers with Linux and a POSIX 
 | A report about 50 servers whose answers are there at once, with the page | under 5 s and 200 MB | `TestBudgets` in `lab` |
 | One server on the local network | under 5 s | by hand |
 
-On an Apple M4 Max the start takes 7 ms, 50 servers take 0.3 s and 27 MB, and a Debian server in a container takes 0.9 s.
+On a worker of GitHub the start takes 2 ms, and 50 servers take 0.2 s and 28 MB. A Debian server in a container, with 225 certificates and 60 names on its port, takes 2.4 s.
 
 ## Design tokens
 
