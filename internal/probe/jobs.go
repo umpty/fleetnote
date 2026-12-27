@@ -75,7 +75,7 @@ func (r *reader) jobsOf(item *item) []server.Job {
 	kind, name, _ := strings.Cut(item.name, " ")
 
 	what := map[string]string{
-		"table": "crontab " + safe.Line(name), "anacron": "crontab " + anacronTable, "user": "crontab of " + safe.Line(name),
+		"table": "crontab " + safe.Line(name), "anacron": "crontab " + anacronTable, wordUser: "crontab of " + safe.Line(name),
 		"folder": "scripts in " + safe.Line(name), "crontabs": "crontabs of other users",
 		"tables": "crontabs in " + safe.Line(name),
 	}[kind]
@@ -167,9 +167,6 @@ func failedUnits(text string) []server.Unit {
 			Name:   safe.Line(block["Id"]),
 			Result: safe.Line(block["Result"]),
 			Since:  stamp(block["StateChangeTimestamp"]),
-		}
-		if block["Description"] != block["Id"] {
-			unit.Description = safe.Line(block["Description"])
 		}
 
 		units = append(units, unit)

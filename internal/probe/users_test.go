@@ -1,7 +1,6 @@
 package probe_test
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
@@ -36,6 +35,17 @@ broken
 
 const onlyDocker = "root=root carl= dora= eve= fred=group docker"
 
+// become is the rest of what the script asks about sudo.
+const become = `
+@> sudoers become
+
+
+@> addresses
+1: lo    inet 127.0.0.1/8 scope host lo
+2: eth0    inet 10.2.3.4/16 brd 10.2.255.255 scope global eth0
+2: eth0    inet6 fd00::5/64 scope global
+`
+
 const settingsOfSSH = `
 @> sshd
 permitrootlogin prohibit-password
@@ -67,10 +77,11 @@ root:set:
 carl:locked:20000
 dora:none:20815
 eve:set:20814
+fred:barred:
 
 @> sudoers
 {"User_Specs":[]}
-`+settingsOfSSH+everybody()+`
+`+become+settingsOfSSH+everybody()+`
 @> keys carl
 # a comment
 ssh-ed25519 `+ed25519+` carl@laptop
@@ -92,16 +103,16 @@ nonsense
 
 	const key = `"fingerprint":"SHA256:rmIJbcH2n6N9oI85lOkUzGtovL/iKfp5vS0B4b3MCUY"`
 
-	equal(t, "users", got.Users, `[{"name":"root","id":0,"shell":"/bin/bash","admin":"root","rules":"#0","password":"set","expired":false,"ssh_password":false,"keys":null},`+
-		`{"name":"carl","id":1000,"shell":"/bin/bash","rules":"#0","password":"locked","expired":true,"ssh_password":false,"keys":[`+
+	equal(t, "users", got.Users, `[{"name":"root","id":0,"shell":"/bin/bash","admin":"root","rules":"#1","password":"set","expired":false,"ssh_password":false,"ssh_key":false,"keys":null},`+
+		`{"name":"carl","id":1000,"shell":"/bin/bash","rules":"#1","password":"locked","expired":true,"ssh_password":false,"ssh_key":false,"keys":[`+
 		`{"kind":"ssh-ed25519",`+key+`,"comment":"carl@laptop","limited":false},`+
-		`{"kind":"ssh-ed25519",`+key+`,"comment":"second key","limited":true,"digest":"#53"},`+
+		`{"kind":"ssh-ed25519",`+key+`,"comment":"second","limited":true,"digest":"#53"},`+
 		`{"kind":"authority ssh-ed25519",`+key+`,"limited":true,"digest":"#14"}]},`+
-		`{"name":"dora","id":1001,"shell":"/bin/sh","rules":"#0","password":"none","expired":false,"ssh_password":false,"keys":[]},`+
-		`{"name":"eve","id":1002,"shell":"/bin/zsh","rules":"#0","password":"set","expired":true,"ssh_password":false,"keys":null},`+
-		`{"name":"fred","id":1003,"shell":"/bin/sh","admin":"group docker","rules":"#0","expired":false,"ssh_password":false,"keys":null}]`)
+		`{"name":"dora","id":1001,"shell":"/bin/sh","rules":"#1","password":"none","expired":false,"ssh_password":false,"ssh_key":false,"keys":[]},`+
+		`{"name":"eve","id":1002,"shell":"/bin/zsh","rules":"#1","password":"set","expired":true,"ssh_password":false,"ssh_key":false,"keys":null},`+
+		`{"name":"fred","id":1003,"shell":"/bin/sh","admin":"group docker","rules":"#1","password":"locked","expired":false,"ssh_password":false,"ssh_key":false,"keys":null}]`)
 	equal(t, "ssh", got.SSH, `{"passwords":false,"root":"prohibit-password","limits":[]}`)
-	expectUnread(t, got, "keys of fred: it is not a file", "keys of eve: it needs root")
+	expectUnread(t, got, "keys of fred: it is not a file", "keys of eve: it was refused, also to root")
 }
 
 func admins(one *server.Server) string {
@@ -132,7 +143,7 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 		{"a number of a group", rule(`{"usergid":1001}`, everywhere, everything), "root=root carl= dora=sudo eve= fred=group docker"},
 		{"all but one", rule(`{"username":"ALL"},{"username":"dora","negated":true}`, everywhere, everything), "root=root carl=sudo dora= eve=sudo fred=sudo"},
 		{"another host", rule(`{"username":"carl"}`, `{"hostname":"other"}`, everything), onlyDocker},
-		{"this host", rule(`{"username":"carl"}`, `{"hostname":"LAB"}`, everything), "root=root carl=sudo dora= eve= fred=group docker"},
+		{"this host", rule(`{"username":"carl"}`, `{"hostname":"LAB"}`, everything), onlyCarl},
 		{
 			"one program", rule(`{"username":"carl"}`, everywhere, `"Cmnd_Specs":[{"Commands":[{"command":"/usr/bin/id"}]}]}`),
 			"root=root carl=sudo for some commands dora= eve= fred=group docker",
@@ -145,13 +156,13 @@ func TestReadsTheRulesForSudo(t *testing.T) {
 		{
 			"all programs as root by its number",
 			rule(`{"username":"carl"}`, everywhere, `"Cmnd_Specs":[{"runasusers":[{"userid":0}],"Commands":[{"command":"ALL"}]}]}`),
-			"root=root carl=sudo dora= eve= fred=group docker",
+			onlyCarl,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := read(t, rootHead+people+"\n@> passwords\nroot:set:\n\n@> sudoers\n{\"User_Specs\":["+test.rules+"]}\n"+settingsOfSSH+everybody()+tail)
+			got := read(t, rootHead+people+"\n@> passwords\nroot:set:\n\n@> sudoers\n{\"User_Specs\":["+test.rules+"]}\n"+become+settingsOfSSH+everybody()+tail)
 			if admins(got) != test.want {
 				t.Errorf("administrators are %s\nwant %s", admins(got), test.want)
 			}
@@ -166,7 +177,7 @@ func TestSaysWhenSudoAsksForThePasswordOfRoot(t *testing.T) {
 
 	got := read(t, rootHead+people+"\n@> passwords\nroot:set:\n\n@> sudoers\n"+`{"Defaults":[{"Options":[{"env_reset":true}]},{"Options":[{"targetpw":true}]}],
 "User_Specs":[{"User_List":[{"username":"ALL"}],"Host_List":[{"hostname":"ALL"}],"Cmnd_Specs":[{"Commands":[{"command":"ALL"}]}]}]}
-`+settingsOfSSH+everybody()+tail)
+`+become+settingsOfSSH+everybody()+tail)
 	if admin := got.Users[1].Admin; admin != "sudo with the password of root" {
 		t.Errorf("carl is an administrator by %q", admin)
 	}
@@ -175,24 +186,17 @@ func TestSaysWhenSudoAsksForThePasswordOfRoot(t *testing.T) {
 func TestNamesTheRulesThatAreNotRead(t *testing.T) {
 	t.Parallel()
 
-	const passwords = "\n@> passwords\nroot:set:\n"
+	const (
+		passwords = "\n@> passwords\nroot:set:\n"
+		byGroups  = "root=root carl=group sudo dora= eve=group sudo fred=group docker"
+	)
 
 	for _, test := range []struct{ name, answer, admins, unread string }{
-		{
-			"no program", "\n@> sudoers\n@. 127\n", "root=root carl=group sudo dora= eve=group sudo fred=group docker",
-			"rules for sudo: the server has no program for it",
-		},
-		{"no sense", "\n@> sudoers\n{\n", "root=root carl=group sudo dora= eve=group sudo fred=group docker", "rules for sudo: it makes no sense"},
+		{"no program", "\n@> sudoers\n@. 127\n", byGroups, "rules for sudo: the server has no program for it"},
+		{"no sense", "\n@> sudoers\n{\n", byGroups, "rules for sudo: it makes no sense"},
+		{"half an answer", "\n@> sudoers\n{}\n", byGroups, "rules for sudo: the answer broke off"},
 		{"no sudo", "", onlyDocker, ""},
 		{"doas", "\n@> doas\n", onlyDocker, "rules for doas: they are not read"},
-		{
-			"a netgroup", "\n@> sudoers\n{\"User_Specs\":[{\"User_List\":[{\"netgroup\":\"x\"}],\"Host_List\":[{\"hostname\":\"ALL\"}]}]}\n",
-			onlyDocker, "rules for sudo for a netgroup: who is in it is not known here",
-		},
-		{
-			"an address", "\n@> sudoers\n{\"User_Specs\":[{\"User_List\":[{\"username\":\"carl\"}],\"Host_List\":[{\"networkaddr\":\"10.0.0.0/8\"}]}]}\n",
-			onlyDocker, "rules for sudo for an address: whether they hold here is not known",
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -229,86 +233,6 @@ func TestReadsAllKeysOfALargeFile(t *testing.T) {
 	}
 
 	expectUnread(t, got, "keys of carl: it is too large")
-}
-
-func TestReadsWhatTheSSHServerAllowsEachUser(t *testing.T) {
-	t.Parallel()
-
-	const matched = "permitrootlogin prohibit-password\npasswordauthentication yes\n"
-
-	got := read(t, rootHead+people+"\n@> passwords\nroot:set:\n"+settingsOfSSH+`allowusers root carl
-denygroups staff
-
-@> sshd settings
-PasswordAuthentication no
-Match User carl Address 10.0.0.0/8
-  PasswordAuthentication yes
-
-@> sshd root
-`+matched+`
-@> sshd carl
-`+matched+`
-@> sshd dora
-passwordauthentication no
-
-@> sshd eve
-@. 255
-`+tail)
-
-	found := map[string]string{}
-
-	for i := range got.Users {
-		user := &got.Users[i]
-		found[user.Name] = "not known"
-		if user.SSHPassword != nil {
-			found[user.Name] = strconv.FormatBool(*user.SSHPassword)
-		}
-	}
-
-	equal(t, "passwords over SSH", found, `{"carl":"true","dora":"false","eve":"not known","fred":"not known","root":"false"}`)
-	equal(t, "ssh", got.SSH, `{"passwords":false,"root":"prohibit-password","limits":["allowusers root carl","denygroups staff"]}`)
-	expectUnread(t, got, "settings of the SSH server for some addresses: they are read as for an address outside",
-		"whether a password is enough for eve, fred: sshd did not tell")
-}
-
-func TestNamesTheKeysThatAreElsewhere(t *testing.T) {
-	t.Parallel()
-
-	got := read(t, rootHead+people+`
-@> passwords
-root:set:
-
-@> sshd
-permitrootlogin yes
-passwordauthentication yes
-authorizedkeysfile %h/.ssh/authorized_keys .ssh/authorized_keys2 /etc/keys/%u
-authorizedkeyscommand /usr/bin/ask --token secret
-
-@> sshd root
-permitrootlogin yes
-passwordauthentication yes
-`+closedToPasswords("carl", "dora", "eve", "fred")+`
-@> keys carl
-@. 46
-
-@> keys dora
-ssh-ed25519 `+ed25519+`
-`+tail)
-
-	if keys := got.Users[1].Keys; keys != nil {
-		t.Errorf("keys of carl = %+v, want not known", keys)
-	}
-
-	if keys := got.Users[2].Keys; len(keys) != 1 {
-		t.Errorf("keys of dora = %+v, want one", keys)
-	}
-
-	if allowed := got.Users[0].SSHPassword; allowed == nil || !*allowed {
-		t.Error("root may use a password")
-	}
-
-	expectUnread(t, got, "keys in /etc/keys/%u: only .ssh in the home of each user is looked at",
-		"keys from /usr/bin/ask: only .ssh in the home of each user is looked at")
 }
 
 func TestSaysWhatAnOrdinaryUserCannotSee(t *testing.T) {

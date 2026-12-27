@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/umpty/fleetnote/internal/server"
@@ -66,6 +67,15 @@ func (s Store) path(name string) string {
 func (s Store) Unlock(create bool) (Store, error) { //nolint:revive // it is the option of the user
 	path := filepath.Join(s.folder, "secret")
 
+	if create {
+		unlock, err := s.lock()
+		if err != nil {
+			return s, err
+		}
+
+		defer unlock()
+	}
+
 	secret, err := os.ReadFile(path) //nolint:gosec // it lies in the directory of this program
 	if err != nil && create && !errors.Is(err, fs.ErrNotExist) {
 		return s, fmt.Errorf("read the secret: %w", err)
@@ -85,11 +95,33 @@ func (s Store) Unlock(create bool) (Store, error) { //nolint:revive // it is the
 		return s, nil
 	}
 
-	if err := s.prepare(); err != nil {
-		return s, err
+	return s, Write(path, s.secret)
+}
+
+// lock makes the directory and waits until no other run of this program makes a secret in it.
+func (s Store) lock() (unlock func(), err error) {
+	err = s.prepare()
+	if err != nil {
+		return nil, err
 	}
 
-	return s, Write(path, s.secret)
+	folder, err := os.Open(s.folder)
+	if err != nil {
+		return nil, fmt.Errorf("directory for answers: %w", err)
+	}
+
+	for {
+		err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("lock the directory for answers: %w", errors.Join(err, folder.Close()))
+	}
+
+	return func() { _ = folder.Close() }, nil //nolint:errcheck // it was only read
 }
 
 // Digest makes a short text of a longer one. The secret lies beside the answers, so that nobody who only sees the short

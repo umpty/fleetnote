@@ -58,9 +58,9 @@ func (r *reader) placed(list *certificateList, item *item) {
 		r.unreadSettings(item)
 	case "folder":
 		r.whole(item, "certificates in "+safe.Line(place))
-	case "file", "kept":
+	case wordFile, "kept":
 		if r.whole(item, "certificate "+safe.Line(place)) {
-			r.addCertificate(list, item, place, kind == "file")
+			r.addCertificate(list, item, place, kind == wordFile)
 		}
 	}
 }
@@ -117,6 +117,13 @@ func (r *reader) unreadSettings(item *item) {
 		switch kind {
 		case "parsed":
 			parsed = true
+		case "vague":
+			what := "certificate " + safe.Line(rest)
+			if rest == "-" {
+				what = "a certificate in the settings"
+			}
+
+			r.unread(what, "the setting is not a plain path")
 		case "outside":
 			r.unread("settings in "+safe.Line(rest), "only the usual folders are read")
 		case "closed":

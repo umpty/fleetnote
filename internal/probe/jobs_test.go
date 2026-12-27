@@ -22,7 +22,7 @@ other.service
 @> failed units
 Result=exit-code
 Id=broken.service
-Description=Broken by design
+Description=run --password secret
 StateChangeTimestamp=Sat 2026-12-26 23:58:09 UTC
 
 Id=other.service
@@ -80,7 +80,7 @@ abcdef  -
 @. 44
 `+tail)
 
-	equal(t, "failed", got.FailedUnits, `[{"name":"broken.service","description":"Broken by design","result":"exit-code",`+
+	equal(t, "failed", got.FailedUnits, `[{"name":"broken.service","result":"exit-code",`+
 		`"since":"2026-12-26T23:58:09Z"},{"name":"other.service","since":null}]`)
 	equal(t, "jobs", got.Jobs, `[{"kind":"timer","name":"clean.timer","last":null,"next":"2026-12-27T13:00:00Z"},`+
 		`{"kind":"timer","name":"restic.timer","last":"2026-12-27T00:00:06Z","next":"2026-12-28T00:00:00Z","result":"ok"},`+

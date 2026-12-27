@@ -137,7 +137,7 @@ func TestJudgesContainersUsersAndBackups(t *testing.T) {
 		{Name: "old", State: running, Image: "nginx:1.19", Built: before(400 * words.Day)},
 		{Name: "new", State: running, Built: before(300 * words.Day)},
 	}
-	one.Users = []server.User{{Name: "a", Password: "none"}, {Name: "b", Password: "set"}}
+	one.Users = []server.User{{Name: "a", Password: "none"}, {Name: "b", Password: "set"}, {Name: "c", Password: "none", SSHPassword: new(true)}}
 	one.Backups = []server.Backup{
 		{Name: "/a", Failed: true, Note: "there is nothing at this path"},
 		{Name: "/b", Last: before(9 * words.Day)},
@@ -148,6 +148,7 @@ func TestJudgesContainersUsersAndBackups(t *testing.T) {
 	expect(t, one,
 		"fault containers: loop is restarting",
 		"fault containers: ill of web is unhealthy",
+		"fault users: c gets in over SSH with an empty password",
 		"fault backup: /a: there is nothing at this path",
 		"notice containers: old runs an image of 400 days old (nginx:1.19)",
 		"notice users: a has an empty password",

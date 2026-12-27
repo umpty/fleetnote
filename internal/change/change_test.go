@@ -261,6 +261,13 @@ func TestNoticesAChangeBehindTheSameName(t *testing.T) {
 	expect(t, user("", "a", false, limited), user("", "a", false, other), "users: the key SHA256:1 of ops has other limits")
 	expect(t, user("", "a", false, limited, free), user("", "a", false, free, limited))
 
+	refused := user("", "a", false)
+	refused.Users[0].SSHKey = new(false)
+
+	taken := user("", "a", false)
+	taken.Users[0].SSHKey = new(true)
+	expect(t, refused, taken, "users: a key over SSH is now allowed for ops")
+
 	everybody := user("", "a", true)
 	everybody.SSH.Passwords = true
 	expect(t, user("", "a", false), everybody, "users: passwords are now allowed over SSH")

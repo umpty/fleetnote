@@ -31,6 +31,8 @@ func TestRestart(t *testing.T) {
 	compare(t, m, "after the start", false)
 
 	// The one who looks here comes over SSH as well, and stays the same user in between.
+	// On Fedora a unit of every user writes that the start was a good one, two minutes after a login.
+	m.truth(t, "systemctl --global mask grub-boot-success.timer 2> /dev/null || true")
 	m.truth(t, "loginctl enable-linger root; systemctl stop '*.timer' 2> /dev/null || true")
 	m.greet(t)
 	m.leavesNothing(t, "on a whole machine", func() { m.read(t) })
@@ -139,7 +141,33 @@ func containers(t *testing.T, m machine) {
 	}
 
 	shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), "ops", "podman rm -f podman-up > /dev/null 2>&1; podman run -d --name podman-calm "+image+" sleep 100000 > /dev/null")
-	m.leavesNothing(t, "with containers", func() { m.read(t) })
+	m.truth(t, fmt.Sprintf(`podman --root /srv/own --runroot /run/own run -d --name podman-own %[1]s sleep 100000 > /dev/null 2>&1
+		podman --transient-store run -d --name podman-passing %[1]s sleep 100000 > /dev/null`, image))
+	// From here on this user keeps everything in another place, and what runs in the old one is still told.
+	shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), "ops", `mkdir -p ~/.config/containers "$XDG_RUNTIME_DIR/other"
+		printf '[storage]\ndriver = "overlay"\ngraphroot = "%s/other"\nrunroot = "%s/other"\ntransient_store = true\n' "$HOME" "$XDG_RUNTIME_DIR" > ~/.config/containers/storage.conf
+		podman run -d --name podman-moved `+image+` sleep 100000 > /dev/null; podman create --name podman-idle `+image+` true > /dev/null`)
+
+	root, ops, _ = m.read(t)
+	for _, want := range []string{
+		"podman-calm of ops running", "podman-moved of ops running", "podman-idle of ops stopped", "podman-calm of root running", "podman-own of root running", "podman-passing of root running",
+	} {
+		for _, one := range []*server.Server{root, ops} {
+			if one == ops && strings.Contains(want, " of root ") {
+				continue
+			}
+
+			same(t, want+" for "+one.Name, slices.ContainsFunc(known(t, one), func(line string) bool { return strings.HasPrefix(line, want) }), true)
+		}
+	}
+
+	const file = "/srv/own/overlay-containers/containers.json"
+
+	m.truth(t, "mv "+file+" "+file+".away")
+	says(t, m.look(t), "1 running container of podman of root", "none of its files that are looked at tells about it")
+	m.truth(t, "mv "+file+".away "+file)
+
+	inside(t, m, engines)
 
 	if len(engines) == 1 {
 		return
@@ -148,7 +176,7 @@ func containers(t *testing.T, m machine) {
 	says(t, ops, "containers of docker", "it needs root or the group docker")
 	m.truth(t, "usermod -aG docker ops")
 
-	if _, ops, _ = m.read(t); len(ops.Containers) != 4 {
+	if _, ops, _ = m.read(t); !slices.ContainsFunc(ops.Containers, func(one server.Container) bool { return one.Engine == "docker" }) {
 		t.Errorf("a member of the group docker sees %+v, %+v", ops.Containers, ops.Unread)
 	}
 
@@ -158,6 +186,32 @@ func containers(t *testing.T, m machine) {
 		says(t, root, "containers of docker", "its service does not run, and a question could start it")
 	})
 	same(t, "docker", m.truth(t, "systemctl is-active docker.service || true"), "inactive")
+}
+
+// inside gives ports to containers in which a connection starts a program.
+func inside(t *testing.T, m machine, engines []string) {
+	t.Helper()
+
+	numbers := map[string]string{"podman": "993", "docker": "995"}
+	for _, engine := range engines {
+		m.truth(t, fmt.Sprintf(`%[1]s run -d --name %[1]s-inside -p %[2]s:%[2]s %[3]s nc -lk -p %[2]s -e touch /started > /dev/null; sleep 2`, engine, numbers[engine], image))
+	}
+
+	var root, ops *server.Server
+
+	m.leavesNothing(t, "with containers", func() { root, ops, _ = m.read(t) })
+
+	for _, engine := range engines {
+		same(t, "started in a container of "+engine, m.truth(t, engine+" exec "+engine+"-inside ls /started 2> /dev/null || true"), "")
+
+		for _, one := range []*server.Server{root, ops} {
+			if m.truth(t, "ss -Hltn sport = :"+numbers[engine]) != "" {
+				says(t, one, "certificate of port "+numbers[engine], "a connection could start a service behind it")
+			}
+		}
+
+		m.truth(t, engine+" rm -f "+engine+"-inside > /dev/null 2>&1")
+	}
 }
 
 // contain starts a container and ends another one, and returns what the engine says about them.

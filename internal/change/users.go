@@ -45,7 +45,7 @@ func (l *list) user(before, after *server.User) {
 		l.addf(server.TopicUsers, "the account of %s is %s", after.Name, map[bool]string{true: "expired", false: "no longer expired"}[after.Expired])
 	}
 
-	l.password(before, after)
+	l.ways(before, after)
 	l.keys(before, after)
 }
 
@@ -70,18 +70,23 @@ func (l *list) rights(before, after *server.User) {
 	}
 }
 
-// password tells what changed for one user, and nothing when it changed for all of them.
-func (l *list) password(before, after *server.User) {
-	old, now := before.SSHPassword, after.SSHPassword
-	if old == nil || now == nil || *old == *now {
-		return
-	}
+// ways tell what changed for one user, and nothing about passwords when it changed for all of them.
+func (l *list) ways(before, after *server.User) {
+	general := l.before.SSH
+	all := general != nil && l.after.SSH != nil && general.Passwords != l.after.SSH.Passwords
 
-	if general := l.before.SSH; general != nil && l.after.SSH != nil && general.Passwords != l.after.SSH.Passwords {
-		return
+	for _, way := range []struct {
+		name     string
+		old, now *bool
+		quiet    bool
+	}{
+		{"a password", before.SSHPassword, after.SSHPassword, all},
+		{"a key", before.SSHKey, after.SSHKey, false},
+	} {
+		if way.old != nil && way.now != nil && *way.old != *way.now && !way.quiet {
+			l.addf(server.TopicUsers, "%s over SSH is now %s for %s", way.name, allowed(*way.now), after.Name)
+		}
 	}
-
-	l.addf(server.TopicUsers, "a password over SSH is now %s for %s", allowed(*now), after.Name)
 }
 
 func (l *list) keys(before, after *server.User) {

@@ -53,7 +53,7 @@ exit 255
 func write(t *testing.T, path, text string) {
 	t.Helper()
 
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil { //nolint:gosec // every path is in the folder of a test
 		t.Fatalf("write: %v", err)
 	}
 }
@@ -156,6 +156,55 @@ func TestOneServerDoesNotSpoilTheOthers(t *testing.T) {
 
 	if found[2].Failure != "its answer took too long to read" || found[2].Name != slow {
 		t.Errorf("slow = %+v, want that it took too long", found[2])
+	}
+}
+
+func openFiles(t *testing.T) int {
+	t.Helper()
+
+	files, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Skipf("the open files cannot be counted: %v", err)
+	}
+
+	return len(files)
+}
+
+// Whatever a server answers, and also when it stops halfway or never ends, nothing stays open behind it.
+//
+//nolint:paralleltest // it counts the files of the whole process
+func TestLeavesNoFileOpen(t *testing.T) {
+	folder := t.TempDir()
+	crew := crew(t, folder, store.New(filepath.Join(folder, "answers"), ""))
+	names := []string{"whole", "half", "empty", "nobody", "endless", "silent"}
+
+	write(t, filepath.Join(folder, "whole"), answer("ops", "one"))
+	write(t, filepath.Join(folder, "half"), answer("ops", "one")[:60])
+	write(t, filepath.Join(folder, "empty"), "")
+
+	program := filepath.Join(folder, "ssh")
+
+	text, err := os.ReadFile(program) //nolint:gosec // the test made this name
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+
+	// Its children hold the pipes too, as those of a jump host do.
+	extra := "case \"$*\" in *endless*) (yes & yes) ;; *silent*) (sleep 60 & sleep 60) ;; esac\n"
+	write(t, program, strings.Replace(string(text), "\n", "\n"+extra, 1))
+
+	crew.Client.Timeout = 2 * time.Second
+
+	look(t, crew, names...)
+
+	before := openFiles(t)
+
+	for range 5 {
+		look(t, crew, names...)
+	}
+
+	if after := openFiles(t); after > before {
+		t.Errorf("%d files are open after 30 answers, and %d before them", after, before)
 	}
 }
 

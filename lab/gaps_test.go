@@ -60,9 +60,9 @@ func says(t *testing.T, one *server.Server, what, why string) {
 func changes(t *testing.T, m machine) {
 	m.look(t)
 
-	power := "erin is an administrator by sudo"
+	power, ruled := "erin is an administrator by sudo", "ruled has other rules for sudo"
 	if strings.Contains(m.truth(t, "sudo -n -l -U erin || true"), "targetpw") {
-		power = "erin has other rules for sudo"
+		power, ruled = "erin has other rules for sudo", "ruled may use sudo with the password of root"
 	}
 
 	if again := m.look(t); len(again.Changes) > 0 {
@@ -88,7 +88,7 @@ func changes(t *testing.T, m machine) {
 
 	all := strings.Join(texts, "\n")
 	for _, want := range []string{
-		"8080/tcp listens on 0.0.0.0 instead of 127.0.0.1", power, "ruled has other rules for sudo",
+		"8080/tcp listens on 0.0.0.0 instead of 127.0.0.1", power, ruled,
 		" of ops has other limits", "carl has a new key ", "job /usr/bin/true, 7 5 * * 1, root has other arguments",
 	} {
 		if !strings.Contains(all, want) {

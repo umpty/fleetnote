@@ -205,15 +205,15 @@ func Access(one *server.User) []string {
 	case len(one.Keys) == 0:
 		parts = append(parts, "no key")
 	default:
-		parts = append(parts, words.Count(len(one.Keys), "key"))
+		text := words.Count(len(one.Keys), "key")
+		if one.SSHKey != nil && !*one.SSHKey {
+			text += " that SSH does not take"
+		}
+
+		parts = append(parts, text)
 	}
 
-	password := map[string]string{server.PasswordSet: "password", server.PasswordNone: "empty password"}[one.Password]
-	if password != "" && one.SSHPassword != nil {
-		password += map[bool]string{true: " also over SSH", false: " not over SSH"}[*one.SSHPassword]
-	}
-
-	if password != "" {
+	if password := password(one); password != "" {
 		parts = append(parts, password)
 	}
 
@@ -222,6 +222,15 @@ func Access(one *server.User) []string {
 	}
 
 	return parts
+}
+
+func password(one *server.User) string {
+	text := map[string]string{server.PasswordSet: "password", server.PasswordNone: "empty password"}[one.Password]
+	if text == "" || one.SSHPassword == nil {
+		return text
+	}
+
+	return text + map[bool]string{true: " also over SSH", false: " not over SSH"}[*one.SSHPassword]
 }
 
 func backups(backups []server.Backup, now time.Time) string {

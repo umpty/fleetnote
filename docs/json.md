@@ -30,11 +30,11 @@
 | `updates` | `manager`, `listed_at`: when the server last refreshed the oldest of its lists of packages, `missing`: the lists that it should have and has not, so that more can be waiting, `security_known`: whether the system tells which updates are for security, and `waiting` with `name`, `installed`, `available` and `security` |
 | `restart` | `needed` and `reasons` |
 | `certificates` | `names`, `issuer`, `self_signed`, `starts`, `ends`, `fingerprint`: SHA-256, `in_use`: false when it only lies in the store of certbot, `seen`: files and ports. In the order of `ends` |
-| `failed_units` | `name`, `description`, `result`, `since` |
+| `failed_units` | `name`, `result`, `since` |
 | `jobs` | `kind`: `timer`, `cron`, or `script` for one in a folder such as `cron.daily`, `name`: the unit, the first program that the job starts, or the script, `when`, `user`, `last`, `next`, `result`: `ok` or `failed`, `digest` changes with the arguments or the contents |
 | `containers` | `engine`, `owner`: the user who runs it, `name`, `image`, `state`, `health`, `image_built`, `started` |
 | `ports` | `protocol`, `port`, `addresses`, `open`: whether it listens on more than the server itself, `program`, `user` |
-| `users` | Those with a login shell: `name`, `id`, `shell`, `admin`: what makes them an administrator, `rules` changes with the rules for sudo, `password`: `set`, `locked` or `none`, `expired`, `ssh_password`: whether SSH takes a password from this user, and `keys` with `kind`, `fingerprint`, `comment`, `limited`: whether options stand in front of the key, and `digest`, which changes with these |
+| `users` | Those with a login shell: `name`, `id`, `shell`, `admin`: what makes them an administrator, such as `sudo`, `sudo with the password of root`, `sudo for some commands` or `group docker`, `rules` changes with the rules for sudo, `password`: `set`, `locked` or `none`, `expired`, `ssh_password` and `ssh_key`: whether a password and a key let this user in over SSH from an address outside, and `keys` with `kind`, `fingerprint`, `comment`: its first word, `limited`: whether options stand in front of the key, and `digest`, which changes with these |
 | `ssh` | `passwords`: whether a password may be used, `root`: the setting for root, `limits`: the settings that let some users in or keep them out. `users` tells what holds for each user |
 | `backups` | `name`, `last`, `failed`, `note` |
 | `unread` | `what` could not be read, `why`, and the `topic` that it belongs to |
@@ -42,7 +42,7 @@
 | `compared_with` | When the last complete answer was read. `null` when there is none |
 | `changes` | What is different since then: `topic`, `text` |
 
-`digest` and `rules` are made with a secret that is kept on the machine that makes the report. They can be compared with those of the same machine only, and nobody can try which password was in them.
+`digest` and `rules` are made with a secret that is kept on the machine that makes the report. They can be compared with those of the same machine only. Whoever has the secret too can try short passwords against them. [text.md](text.md) tells what happens to every text of a server.
 
 `text`, `failure`, `advice`, `why`, `note` and `reasons` are for people, and their words can change.
 

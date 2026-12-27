@@ -120,6 +120,7 @@ const (
 	codeSleeping  = 50
 	codeSilent    = 51
 	codeTooLarge  = 52
+	codeNowhere   = 53
 	codeLate      = 124
 	codeNoTimeout = 125
 	codeTimeOver  = 126
@@ -154,10 +155,11 @@ func reasonOf(code int) string {
 		codeAbsent:    "there is nothing",
 		codeOnDemand:  "looking at it would mount it",
 		codeAddress:   "it listens on an address that is not asked",
-		codeUnsure:    "systemd did not tell whether a connection starts a service",
+		codeUnsure:    "a connection could start a service behind it",
 		codeSleeping:  "a connection would start the service behind it",
 		codeSilent:    "it gave no answer in time",
 		codeTooLarge:  "it is too large",
+		codeNowhere:   "its place is not known",
 		codeLate:      tookLong,
 		codeNoTimeout: "the server has no command to limit the time",
 		codeTimeOver:  "the time was over",

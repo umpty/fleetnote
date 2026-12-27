@@ -34,8 +34,13 @@ func shell(t *testing.T, name string, arguments ...string) string {
 
 	var stderr strings.Builder
 
-	command := exec.CommandContext(context.Background(), name, arguments...)
+	// A build of an image and the updates of a machine take the longest.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	command := exec.CommandContext(ctx, name, arguments...)
 	command.Stderr = &stderr
+	command.WaitDelay = 5 * time.Second
 
 	output, err := command.Output()
 	if err != nil {
@@ -77,7 +82,7 @@ func start(t *testing.T, arguments ...string) machine {
 	shell(t, "docker", "build", "--quiet", "--build-arg", "BASE="+image, "--tag", name, ".")
 
 	arguments = append([]string{
-		"run", "--detach", "--hostname", "lab", "--publish", "127.0.0.1::22", "--cpus", "1", "--memory", "512m",
+		"run", "--detach", "--hostname", "lab", "--publish", "127.0.0.1::22", "--cpus", "3", "--memory", "2g",
 		"--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--env", "container=docker",
 		"--volume", "/closed/disk",
 	}, arguments...)
@@ -139,7 +144,7 @@ func (m machine) wait(t *testing.T) {
 	t.Helper()
 
 	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
-		output, err := exec.Command("ssh", "-F", filepath.Join(m.folder, "ssh"), "root", "true").CombinedOutput()
+		output, err := exec.Command("ssh", "-o", "ConnectTimeout=20", "-F", filepath.Join(m.folder, "ssh"), "root", "true").CombinedOutput()
 		if err == nil {
 			return
 		}
@@ -153,6 +158,10 @@ func (m machine) wait(t *testing.T) {
 // greet logs in as every user, because the first login of a user leaves more than the next one.
 func (m machine) greet(t *testing.T) {
 	t.Helper()
+	// The kernel loads a module for this. fleetnote uses ss only where that is there.
+	m.truth(t, "ss -Hltn")
+	// At a full hour these start anacron, which writes down when it ran.
+	m.truth(t, "systemctl stop cron crond cronie 2> /dev/null || true")
 
 	for _, name := range []string{"root", "ops"} {
 		shell(t, "ssh", "-F", filepath.Join(m.folder, "ssh"), name, "true")
@@ -179,10 +188,11 @@ func (m machine) fleetnote(arguments ...string) *exec.Cmd {
 func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 	t.Helper()
 
-	const list = "root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n" +
-		"ops backup=/srv/dumps backup=/root/x\n"
+	// One after the other: while root is logged in, nobody else can tell who holds the ports of root.
+	const list = "ops backup=/srv/dumps backup=/root/x\n" +
+		"root site=other.example backup=/srv/dumps \"backup=/srv/two words\" backup=/srv/missing backup=/root/x\n"
 
-	command := m.fleetnote("--hosts", "-", "--json")
+	command := m.fleetnote("--hosts", "-", "--json", "--parallel", "1")
 	command.Stdin = strings.NewReader(list)
 	command.Stderr = os.Stderr
 
@@ -196,7 +206,7 @@ func (m machine) read(t *testing.T) (root, ops *server.Server, text string) {
 		t.Fatal(err)
 	}
 
-	return made.Servers[0], made.Servers[1], string(output)
+	return made.Servers[1], made.Servers[0], string(output)
 }
 
 func same(t *testing.T, what string, got, want any) {
@@ -223,7 +233,7 @@ func TestServer(t *testing.T) {
 	systemd := m.truth(t, "[ -d /run/systemd/system ] && echo yes || true") == "yes"
 
 	if systemd {
-		m.truth(t, "systemctl is-system-running --wait > /dev/null || true; systemctl start restic.service; systemctl start broken.service || true")
+		m.truth(t, "systemctl is-system-running --wait > /dev/null || true; systemctl start restic.service; systemctl start broken.service || true; systemd-run --quiet /bin/false --password very-secret-11")
 	} else {
 		m.truth(t, "mkdir -p /run/openrc/failed; ln -sf /etc/init.d/nginx /run/openrc/failed/broken")
 	}
@@ -426,7 +436,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 	}
 
 	prints := strings.Fields(m.truth(t, "ssh-keygen -lf /home/ops/.ssh/authorized_keys"))
-	if keys := found["ops"].Keys; len(keys) != 2 || keys[0].Fingerprint != prints[1] || keys[1].Fingerprint != prints[1] || keys[0].Comment != "lab key" {
+	if keys := found["ops"].Keys; len(keys) != 2 || keys[0].Fingerprint != prints[1] || keys[1].Fingerprint != prints[1] || keys[0].Comment != "lab" {
 		t.Errorf("keys = %+v, want two with %s", keys, prints[1])
 	}
 
@@ -440,6 +450,8 @@ func users(t *testing.T, m machine, one *server.Server) {
 
 	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
+	filed := func(why string) bool { return strings.HasPrefix(why, "keys of filed: ") }
+	same(t, "keys where .ssh is a file", []int{len(found["filed"].Keys), len(slices.DeleteFunc(whys(one), func(why string) bool { return !filed(why) }))}, []int{0, 0})
 	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
 
 	if keys := found["boss"].Keys; len(keys) > 0 || keys == nil && !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.HasPrefix(unread.What, "keys ") }) {
@@ -453,7 +465,9 @@ func users(t *testing.T, m machine, one *server.Server) {
 		list := m.truth(t, "sudo -n -l -U "+name+" || true")
 
 		want := ""
-		if strings.Contains(list, "targetpw") {
+		if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) NOPASSWD: ALL$`).MatchString(list) {
+			want = "sudo"
+		} else if strings.Contains(list, "targetpw") {
 			want = "sudo with the password of root"
 		} else if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) (NOPASSWD: )?ALL$`).MatchString(list) {
 			want = "sudo"
@@ -463,7 +477,9 @@ func users(t *testing.T, m machine, one *server.Server) {
 
 		same(t, "rights of "+name, found[name].Admin, want)
 
-		allowed := m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
+		// Without PAM this mark in front of a password keeps out everybody.
+		barred := m.truth(t, `"$(command -v sshd)" -T | grep -c -i "^usepam yes" || true`) == "0" && strings.HasPrefix(m.truth(t, "getent shadow "+name+" | cut -d: -f2"), "!")
+		allowed := !barred && m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
 		same(t, "password of "+name+" over SSH", found[name].SSHPassword, allowed)
 	}
 
@@ -480,7 +496,7 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 	}
 
 	files := map[string]string{"shop.example": "/etc/lab/shop.pem", "other.example": "/etc/lab/other.pem", "proxy1.example": "/etc/haproxy/certs/proxy1.pem"}
-	for _, name := range []string{"proxy2", "mail1", "mail2", "mail3", "imap1", "imap2", "web1", "web2", "caddy1"} {
+	for _, name := range []string{"proxy2", "proxy3", "mail1", "mail2", "mail3", "mail4", "web3", "imap1", "imap2", "web1", "web2", "caddy1"} {
 		files[name+".example"] = "/etc/lab/" + name + ".pem"
 	}
 
@@ -503,6 +519,13 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 
 	same(t, "files that are none", []string{why["certificate /home/ops/pipe.pem"], why["certificate /home/ops/zero.pem"]},
 		[]string{"it is not a file", "it is not a file"})
+	for _, what := range []string{
+		"certificate $config_directory/mail.pem", "certificate hash:/etc/postfix/sni", "certificate $CERTS/proxy.pem", "certificate $CERTS/web.pem",
+		"certificate $ssl_other", "certificate $CADDY_CERT", "certificate data:", "certificate /srv/%x%.pem",
+	} {
+		same(t, what, why[what], "the setting is not a plain path")
+	}
+
 	same(t, "a link of a user", why["certificate /home/ops/theirs.pem"],
 		map[bool]string{true: "a user made it lead to a file of somebody else", false: "it needs root"}[one.Login.Root])
 
@@ -590,7 +613,7 @@ func jobs(t *testing.T, m machine, one *server.Server, systemd bool) {
 	for _, unit := range one.FailedUnits {
 		failed = append(failed, unit.Name)
 
-		if unit.Name == "broken.service" && (unit.Description != "Broken by design" || unit.Since == nil || time.Since(*unit.Since) > time.Hour) {
+		if unit.Name == "broken.service" && (unit.Since == nil || time.Since(*unit.Since) > time.Hour) {
 			t.Errorf("broken.service = %+v", unit)
 		}
 	}

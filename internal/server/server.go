@@ -133,10 +133,9 @@ type Certificate struct {
 
 // Unit is a failed service.
 type Unit struct {
-	Name        string     `json:"name"`
-	Description string     `json:"description,omitempty"`
-	Result      string     `json:"result,omitempty"`
-	Since       *time.Time `json:"since"`
+	Name   string     `json:"name"`
+	Result string     `json:"result,omitempty"`
+	Since  *time.Time `json:"since"`
 }
 
 // Job is something that runs by itself at set times.
@@ -191,7 +190,9 @@ type User struct {
 	Expired  bool   `json:"expired"`
 	// SSHPassword says whether the user may use a password over SSH. Nil when it is not known.
 	SSHPassword *bool `json:"ssh_password"`
-	Keys        []Key `json:"keys"`
+	// SSHKey says whether SSH takes a key from the user. Nil when it is not known.
+	SSHKey *bool `json:"ssh_key"`
+	Keys   []Key `json:"keys"`
 }
 
 // The states of a password.
