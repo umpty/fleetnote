@@ -331,6 +331,9 @@ elif has dnf5; then
   if [ -n "$(within 10 find /etc/dnf /etc/yum.repos.d /var/cache/libdnf5 \( -type d ! -perm -5 -o -type f ! -perm -4 \) | head -n 1)" ]; then who=; fi
   # shellcheck disable=SC2086
   ask dnf5 20 1048576 $who dnf5 $quiet repo list --json
+  # Names that are made of an address have this sign in them.
+  # shellcheck disable=SC2016
+  ask addresses 5 1048576 sh -c 'awk "/^\\[/ { gsub(/[][]/, \"\"); id = \$1 } id ~ /_/ && /^baseurl[ \t]*=/ { sub(/^[^=]*=[ \t]*/, \"\"); print id, \$1 }" /etc/yum.repos.d/*.repo /etc/distro.repos.d/*.repo /usr/share/dnf5/repos.d/*.repo; true'
   # shellcheck disable=SC2016
   ask times 5 1048576 sh -c 'stat -c "%Y %n" /var/cache/libdnf5/*/repodata/*; true'
   # shellcheck disable=SC2086
@@ -371,6 +374,12 @@ base.conf.substitutions["releasever"] = dnf.rpm.detect_releasever("/")
 base.conf.substitutions.update_from_etc("/")
 base.read_all_repos()
 wanted = [repo.id for repo in base.repos.iter_enabled()]
+# The name of a repository can be made of its address, and the address tells which part of it is the server.
+def origin(repo):
+    named = str(getattr(repo, "name", "") or "")
+    given = getattr(repo, "baseurl", None) or [""]
+    address = given if isinstance(given, str) else given[0]
+    return "made" if "config-manager" in named or "://" in named else "-", "".join(str(address).split()) or "-"
 def primary(repo):
     try: return repo._repo.getMetadataPath("primary")
     except Exception: return ""
@@ -380,7 +389,7 @@ base.fill_sack_from_repos_in_cache(load_system_repo=True)
 for name in wanted:
     path = primary(base.repos[name]) if base.repos[name].enabled else ""
     if path and os.path.exists(path): print("list", name, int(os.stat(path).st_mtime))
-    else: print("missing", name)
+    else: print("missing", name, *origin(base.repos[name]))
 if any(repo._repo.getMetadataPath("updateinfo") for repo in base.repos.iter_enabled()): print("advisories")
 query = base.sack.query().filterm(upgrades_by_priority=True).filterm(arch__neq=["src", "nosrc"])
 urgent = set(str(package) for package in query.filter(advisory_type__eqg__gt__upgrade="security"))
@@ -676,6 +685,33 @@ file nsswitch /etc/nsswitch.conf 65536
 if ! has sssd || { [ "$root" -eq 0 ] && [ -z "$(ls /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf 2> /dev/null)" ]; }; then
   item "no sssd"
   ended 0
+fi
+# Whoever may write to the socket of docker can become root. The settings can give it another group than the one named
+# docker. While it is there, only the group that it has counts.
+if [ -S /var/run/docker.sock ]; then
+  item "docker group"
+  stat -L -c '%A %g' /var/run/docker.sock | awk 'substr($1, 6, 1) == "w" { print $2 }'
+  ended 0
+elif has dockerd || [ -d /etc/docker ] || [ -d /var/snap/docker ]; then
+  item "docker group"
+  worst=0
+  for one in /etc/docker/daemon.json /var/snap/docker/current/config/daemon.json; do
+    if barred "$one"; then
+      worst=$why
+      continue
+    fi
+    [ -e "$one" ] || continue
+    text=$(open_file "$one" 1048576 text)
+    code=$?
+    [ "$code" -eq 0 ] || worst=$code
+    printf '%s\n' "$text" | tr '\n' ' ' | sed -n 's/.*"group"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p'
+  done
+  if [ "$systemd" = yes ]; then
+    within 5 systemctl show --no-pager -p SocketGroup docker.socket | sed -n 's/^SocketGroup=//p'
+    within 5 systemctl show --no-pager -p ExecStart docker.service |
+      sed -n -e 's/.* --group[= ]\([^ ;]*\).*/\1/p' -e 's/.* -G[= ]*\([^ ;]*\).*/\1/p'
+  fi
+  ended "$worst"
 fi
 if [ "$root" -eq 0 ]; then
   item passwords

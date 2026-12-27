@@ -3,6 +3,7 @@ package probe
 import (
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/umpty/fleetnote/internal/safe"
 )
@@ -66,14 +67,38 @@ func suiteIn(address string) string {
 	return host
 }
 
-// repositoryName returns the name of a repository, and only the server when the name is made of an address.
-func repositoryName(name string) string {
-	made := nameOfAddress.FindString(name)
-	if made == "" {
-		return safe.Line(name)
+// repository is a source of packages for dnf or pacman.
+type repository struct {
+	name string
+	// made says that a tool made the name out of the address, with a password that stands in it.
+	made    bool
+	address string
+}
+
+// show returns the name that somebody gave the repository. For one that is made of an address it is the server.
+func (r *repository) show() string {
+	host := ""
+	if r.address != "" {
+		host = hostIn(r.address)
 	}
 
-	host := strings.TrimRight(made, "_/")
+	switch {
+	case !r.made && !nameOfAddress.MatchString(r.name) && (host == "" || !strings.Contains(letters(r.name), letters(host))):
+		return safe.Line(r.name)
+	case host == "":
+		return "a repository"
+	default:
+		return host
+	}
+}
 
-	return safe.Line(strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(host, "https"), "http"), "_"))
+// letters leaves out the signs that tools put in the place of others.
+func letters(text string) string {
+	return strings.Map(func(sign rune) rune {
+		if unicode.IsLetter(sign) || unicode.IsDigit(sign) {
+			return unicode.ToLower(sign)
+		}
+
+		return -1
+	}, text)
 }

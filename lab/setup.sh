@@ -76,6 +76,12 @@ chmod 700 /closed
 
 useradd -m -s /bin/sh filed
 useradd -m -s /bin/sh spaced
+
+# Docker does not run here, and its settings give its socket to another group.
+groupadd captains
+useradd -m -s /bin/sh -G captains captain
+mkdir -p /etc/docker
+printf '{\n  "proxies": { "http-proxy": "http://me:very-secret-15@proxy.example" },\n  "group": "captains"\n}\n' > /etc/docker/daemon.json
 mkdir -p '/etc/ssh/my keys'
 awk 'NR == 1' ~carl/.ssh/authorized_keys > '/etc/ssh/my keys/spaced'
 echo text > ~filed/.ssh

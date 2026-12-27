@@ -435,6 +435,8 @@ func users(t *testing.T, m machine, one *server.Server) {
 		t.Errorf("administrators are wrong in %+v", one.Users)
 	}
 
+	same(t, "rights of the group that docker has", found["captain"].Admin, []string{"group captains"})
+
 	prints := strings.Fields(m.truth(t, "ssh-keygen -lf /home/ops/.ssh/authorized_keys"))
 	if keys := found["ops"].Keys; len(keys) != 2 || keys[0].Fingerprint != prints[1] || keys[1].Fingerprint != prints[1] || keys[0].Comment != "lab" {
 		t.Errorf("keys = %+v, want two with %s", keys, prints[1])

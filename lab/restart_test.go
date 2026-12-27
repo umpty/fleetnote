@@ -174,6 +174,16 @@ func containers(t *testing.T, m machine) {
 	}
 
 	says(t, ops, "containers of docker", "it needs root or the group docker")
+	m.truth(t, "groupadd captains; usermod -aG captains ops; chgrp captains /var/run/docker.sock")
+
+	root, _, _ = m.read(t)
+	for i := range root.Users {
+		if one := &root.Users[i]; one.Name == "ops" && !slices.Contains(one.Admin, "group captains") {
+			t.Errorf("the group that docker has does not count: %q", one.Admin)
+		}
+	}
+
+	m.truth(t, "gpasswd -d ops captains > /dev/null; chgrp docker /var/run/docker.sock")
 	m.truth(t, "usermod -aG docker ops")
 
 	if _, ops, _ = m.read(t); !slices.ContainsFunc(ops.Containers, func(one server.Container) bool { return one.Engine == "docker" }) {

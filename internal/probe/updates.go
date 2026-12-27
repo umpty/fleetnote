@@ -312,13 +312,15 @@ func readDnf(found *server.Updates, words []string) {
 	const (
 		key, installed, available, urgent = 1, 2, 3, 4
 		listed                            = 2
+		made, address                     = 2, 3
 	)
 
 	switch line := strings.Join(words[:min(1, len(words))], "") + " " + strconv.Itoa(len(words)); line {
 	case "advisories 1":
 		found.SecurityKnown = true
-	case "missing 2":
-		found.Missing = append(found.Missing, repositoryName(words[key]))
+	case "missing 4":
+		one := repository{name: words[key], made: words[made] == "made", address: strings.TrimPrefix(words[address], "-")}
+		found.Missing = append(found.Missing, one.show())
 	case "list 3":
 		if at, valid := number64(words[listed]); valid {
 			found.ListedAt = oldest(found.ListedAt, moment(at))
@@ -410,13 +412,21 @@ func installedByRpm(item *item) map[string]string {
 // dnf5Lists compares the repositories with the folders of lists, which are named after them with a hash behind it.
 func (r *reader) dnf5Lists(said map[string]*item, found *server.Updates) bool {
 	var repositories []struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	}
 
 	if err := json.Unmarshal([]byte(said[managerDnf5].text()), &repositories); err != nil {
 		r.unread(updatesTopic, "the package manager did not name its repositories")
 
 		return false
+	}
+
+	addresses := map[string]string{}
+
+	for _, line := range lines(said["addresses"].text()) {
+		id, address, _ := strings.Cut(line, " ")
+		addresses[id] = address
 	}
 
 	lists := map[string]time.Time{}
@@ -444,7 +454,8 @@ func (r *reader) dnf5Lists(said map[string]*item, found *server.Updates) bool {
 		if at, known := lists[one.ID]; known {
 			found.ListedAt = oldest(found.ListedAt, at)
 		} else {
-			found.Missing = append(found.Missing, repositoryName(one.ID))
+			missing := repository{name: one.ID, made: strings.Contains(one.Name, "config-manager") || strings.Contains(one.Name, "://"), address: addresses[one.ID]}
+			found.Missing = append(found.Missing, missing.show())
 		}
 	}
 
@@ -606,7 +617,8 @@ func pacmanLists(said map[string]*item, found *server.Updates) {
 
 		switch {
 		case !known:
-			found.Missing = append(found.Missing, repositoryName(name))
+			one := repository{name: name}
+			found.Missing = append(found.Missing, one.show())
 		case name == "core" || name == "extra":
 			official = oldest(official, at)
 		default:

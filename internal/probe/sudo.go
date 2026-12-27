@@ -16,7 +16,9 @@ const sudoTopic = "rules for sudo"
 
 // ruleList is what cvtsudoers makes of the rules for sudo. It has read every file that is included.
 type ruleList struct {
-	known    bool
+	known bool
+	// docker are the groups that may use docker, by name or number.
+	docker   []string
 	specs    []spec
 	defaults []defaults
 	aliases  aliases
@@ -64,6 +66,8 @@ type person struct {
 
 	groups   []string
 	groupIDs []string
+	// groupNames are the names of these numbers, or the numbers themselves.
+	groupNames []string
 }
 
 // answer3 is an answer that can be missing.
@@ -543,7 +547,7 @@ func (l *ruleList) admin(one *person, given *grant, digest func(string) string) 
 		return []string{rootUser}, rules
 	}
 
-	return append(given.rights(), l.powerful(one.groups)...), rules
+	return append(given.rights(), l.powerful(one)...), rules
 }
 
 // rights names what the rules for sudo give. Everything has the rest in it.
@@ -580,7 +584,7 @@ func (g *grant) asked() map[bool]string {
 
 // powerful returns the groups that make their members administrators without a rule. Some usually have a rule, and
 // count when the rules are not known.
-func (l *ruleList) powerful(groups []string) []string {
+func (l *ruleList) powerful(one *person) []string {
 	all := []string{"docker", "lxd", "incus-admin", "disk", "libvirt", "microk8s", "kmem"}
 	if !l.known {
 		all = append(all, "sudo", "wheel", "admin")
@@ -588,9 +592,21 @@ func (l *ruleList) powerful(groups []string) []string {
 
 	var found []string
 
-	for _, group := range groups {
-		if way := "group " + safe.Line(group); slices.Contains(all, group) && !slices.Contains(found, way) {
+	add := func(group string) {
+		if way := "group " + safe.Line(group); !slices.Contains(found, way) {
 			found = append(found, way)
+		}
+	}
+
+	for _, group := range one.groups {
+		if slices.Contains(all, group) || slices.Contains(l.docker, group) {
+			add(group)
+		}
+	}
+
+	for i, id := range one.groupIDs {
+		if slices.Contains(l.docker, id) {
+			add(one.groupNames[i])
 		}
 	}
 

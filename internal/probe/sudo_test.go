@@ -207,6 +207,28 @@ func TestNamesWhatItDoesNotUnderstandInARule(t *testing.T) {
 	}
 }
 
+// The settings of docker can give its socket to any group.
+func TestCountsTheGroupOfDocker(t *testing.T) {
+	t.Parallel()
+
+	const docker = "\n@> docker group\n"
+
+	with := func(item string) string { return strings.Replace(ruled("", "", ""), tail, item+tail, 1) }
+
+	for _, test := range []struct{ item, want string }{
+		{"999", "root=root carl= dora= eve= fred=group docker"},
+		{"27", "root=root carl=group sudo dora= eve=group sudo fred=group docker"},
+		{"sudo", "root=root carl=group sudo dora= eve=group sudo fred=group docker"},
+		{"", onlyDocker},
+	} {
+		if got := admins(read(t, with(docker+test.item+"\n"))); got != test.want {
+			t.Errorf("group %q: administrators are %s\nwant %s", test.item, got, test.want)
+		}
+	}
+
+	expectUnread(t, read(t, with(docker+"\n@. 44\n")), "the group that may use docker: it was refused, also to root")
+}
+
 func TestAsksThePasswordOfTheLastRule(t *testing.T) {
 	t.Parallel()
 

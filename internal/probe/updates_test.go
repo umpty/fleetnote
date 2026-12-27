@@ -90,7 +90,7 @@ func TestNamesTheListsThatAreMissing(t *testing.T) {
 			[]string{"list of packages deb.debian.org bookworm: the server does not have it"},
 		},
 		{
-			"a repository of dnf", head + "\n@= updates\n\n@> dnf\nlist baseos 1798200334\nmissing appstream\nwhole\n" + tail,
+			"a repository of dnf", head + "\n@= updates\n\n@> dnf\nlist baseos 1798200334\nmissing appstream - -\nwhole\n" + tail,
 			`{"manager":"dnf","listed_at":"2026-12-25T12:05:34Z","security_known":false,"missing":["appstream"],` + nothing,
 			[]string{"list of packages appstream: the server does not have it"},
 		},
@@ -232,7 +232,7 @@ func TestDoesNotSayThatNothingWaitsWithoutALook(t *testing.T) {
 		{"dnf with an error", head + "\n@= updates\n\n@> dnf\n@. 1\n" + tail, failed},
 		{"dnf that stops", head + "\n@= updates\n\n@> dnf\nlist a 1798200334\n" + tail, noAnswer},
 		{"dnf without a repository", head + "\n@= updates\n\n@> dnf\nwhole\n" + tail, noSources},
-		{"dnf without a list", head + "\n@= updates\n\n@> dnf\nmissing a\nwhole\n" + tail, noLists},
+		{"dnf without a list", head + "\n@= updates\n\n@> dnf\nmissing a - -\nwhole\n" + tail, noLists},
 		{"dnf 5 that says nonsense", head + "\n@= updates\n\n@> dnf5\n[]\n\n@> times\n\n@> all\n{\n\n@> security\n\n@> installed\n" + tail, noAnswer},
 		{
 			"dnf 5 without names", head + "\n@= updates\n\n@> dnf5\nx\n\n@> times\n\n@> all\n\n@> security\n\n@> installed\n" + tail,

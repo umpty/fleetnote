@@ -97,6 +97,7 @@ func (r *reader) users() {
 // rights adds what the rules for sudo and the groups give to each user, and names those for whom it is not certain.
 func (r *reader) rights(section *section, root person, people []person, found []server.User) {
 	rules := r.sudoers(section, root)
+	rules.docker = r.dockerGroups(section)
 	doubts := map[string][]string{}
 
 	digest := r.digest
@@ -118,6 +119,16 @@ func (r *reader) rights(section *section, root person, people []person, found []
 	for _, why := range slices.Sorted(maps.Keys(doubts)) {
 		r.unread("all rules for sudo of "+some(doubts[why]), why)
 	}
+}
+
+// dockerGroups returns the groups, by name or number, that may use the socket of docker.
+func (r *reader) dockerGroups(section *section) []string {
+	item := section.find("docker group")
+	if item == nil || !r.whole(item, "the group that may use docker") {
+		return nil
+	}
+
+	return strings.Fields(item.text())
 }
 
 // sources names the places outside the files of the server that it takes accounts from, such as a directory. Asking
@@ -197,7 +208,7 @@ func (r *reader) groups(section *section) groupList {
 
 // person returns an account with all its groups, the main one first.
 func (g groupList) person(one *account) person {
-	found := person{account: one, groupIDs: []string{one.group}}
+	found := person{account: one, groupIDs: []string{one.group}, groupNames: []string{cmp.Or(g.names[one.group], one.group)}}
 	if name := g.names[one.group]; name != "" {
 		found.groups = append(found.groups, name)
 	}
@@ -205,6 +216,7 @@ func (g groupList) person(one *account) person {
 	for _, group := range g.members[one.name] {
 		found.groups = append(found.groups, group.name)
 		found.groupIDs = append(found.groupIDs, group.id)
+		found.groupNames = append(found.groupNames, group.name)
 	}
 
 	return found

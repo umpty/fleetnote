@@ -115,7 +115,7 @@ Updates are read with apt, dnf, apk and pacman. Every other Linux is read withou
 
 It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and leaves alone what would start by a question: Docker when it does not run, and a port where systemd, inetd or their kind wait to start a service. The lab compares every file, process and service of a server before and after a run.
 
-Three things remain. The login is recorded like any other. And the certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. When one of these passes the connection on to a port where systemd waits, the service there starts, as it does for everybody who connects. As root, `rpm` touches its lock files where its database is closed to others. And where a file system over the network hangs, a question to it stays until it answers.
+A run can still leave something, or have to wait. The login is recorded like any other. The certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. When one of these passes the connection on to a port where systemd waits, the service there starts, as it does for everybody who connects. As root, `rpm` touches its lock files where its database is closed to others. Where a file system over the network hangs, a question to it stays until it answers.
 
 A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and whatever it answers, the report about the others is made.
 
