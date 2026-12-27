@@ -494,6 +494,8 @@ e:5:5:/e:/bin/sh
 permitrootlogin prohibit-password
 passwordauthentication no
 kbdinteractiveauthentication yes
+authorizedkeysfile %h/.ssh/authorized_keys .ssh/authorized_keys2 /etc/keys/%u
+authorizedkeyscommand /usr/bin/ask --token secret
 
 @! keys root
 
@@ -514,7 +516,9 @@ kbdinteractiveauthentication yes
 
 	equal(t, "ssh", got.SSH, `{"passwords":true,"root":"prohibit-password"}`)
 	equal(t, "unread", got.Unread, `[{"what":"keys of root, a, b, c, d and others","why":"it needs root"},`+
-		`{"what":"passwords and rules for sudo","why":"it needs root"}]`)
+		`{"what":"passwords and rules for sudo","why":"it needs root"},`+
+		`{"what":"keys in /etc/keys/%u","why":"only .ssh in the home of each user is looked at"},`+
+		`{"what":"keys from /usr/bin/ask","why":"only .ssh in the home of each user is looked at"}]`)
 }
 
 func TestReadsBackups(t *testing.T) {

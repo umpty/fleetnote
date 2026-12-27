@@ -393,7 +393,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 	same(t, "passwords", []string{found["boss"].Password, found["ops"].Password}, []string{"set", "locked"})
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
 	same(t, "keys of nobody", found["boss"].Keys, []server.Key{})
-	same(t, "rule", found["ruled"].Admin, "sudo")
+	same(t, "rules", []string{found["ruled"].Admin, found["grouped"].Admin}, []string{"sudo", "group keepers"})
 
 	login := m.truth(t, `"$(command -v sshd)" -T | tr '[:upper:]' '[:lower:]' | awk '$1 == "permitrootlogin" { print $2 }'`)
 	same(t, "login of root", one.SSH.Root, login)

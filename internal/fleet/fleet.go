@@ -90,7 +90,11 @@ func (f Fleet) reason(answer remote.Answer, failure error) string {
 	case errors.Is(failure, remote.ErrTimeout):
 		return "no complete answer in " + words.Length(f.Client.Timeout)
 	case errors.Is(failure, remote.ErrConnect):
-		return "the connection was lost: " + safe.Line(remote.LastLine(answer.Message))
+		if said := remote.LastLine(answer.Message); said != "" {
+			return "the connection was lost: " + safe.Line(said)
+		}
+
+		return "the connection was lost"
 	default:
 		return failure.Error()
 	}

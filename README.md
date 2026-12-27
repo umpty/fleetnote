@@ -85,6 +85,8 @@ Every Monday from cron, with a mail only when a server could not be read. cron h
 
 What could not be read is named, and never counted as none.
 
+Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, keys that lie elsewhere than in `.ssh`, firewalls, and file systems on the network.
+
 Updates are read with apt, dnf, apk and pacman. Every other Linux is read without them. It is tested on Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Rocky Linux 9, CentOS Stream 10, Fedora 44, Amazon Linux 2023, Alpine 3.20 to 3.25, Arch and openSUSE Leap 16.
 
 ### What it does on a server

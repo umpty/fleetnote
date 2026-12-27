@@ -481,16 +481,26 @@ if has getent; then users=$(within 20 getent passwd); else users=$(show /etc/pas
 users=$(printf '%s\n' "$users" | awk -F: '
   $7 !~ /\/(nologin|false|sync|shutdown|halt)$/ { print $1 ":" $3 ":" $4 ":" $6 ":" ($7 == "" ? "/bin/sh" : $7) }' | head -n 5000)
 printf '%s\n' "$users"
+rules=
+if [ "$root" -eq 0 ]; then
+  rules=$(cat /etc/sudoers /etc/sudoers.d/* 2> /dev/null | awk '/^[ \t]*[^#@ \t]+[ \t].*=/ && $1 !~ /^(Defaults|.*_Alias)/ { print $1 }')
+fi
 item groups
-if has getent; then within 20 getent group; else show /etc/group; fi | awk -F: '$1 ~ /^(sudo|wheel|admin|docker|lxd|incus-admin)$/ { print $1 ":" $3 ":" $4 }'
+if has getent; then within 20 getent group; else show /etc/group; fi | awk -F: -v rules="$rules" '
+  BEGIN {
+    count = split("%sudo\n%wheel\n%admin\n%docker\n%lxd\n%incus-admin\n" rules, list, "\n")
+    for (i = 1; i <= count; i++) wanted[list[i]] = 1
+  }
+  ("%" $1) in wanted { print $1 ":" $3 ":" $4 }
+'
 if [ "$root" -eq 0 ]; then
   item passwords
   awk -F: '{ print $1 ":" ($2 == "" ? "none" : $2 ~ /^[$_]/ || length($2) == 13 ? "set" : "locked") ":" $8 }' /etc/shadow 2> /dev/null
   item sudoers
-  cat /etc/sudoers /etc/sudoers.d/* 2> /dev/null | awk '/^[ \t]*[^#@ \t]+[ \t].*=/ && $1 !~ /^(Defaults|.*_Alias)/ { print $1 }'
+  printf '%s\n' "$rules"
   item sshd
   # It starts itself again, and needs its full path for that.
-  if has sshd; then within 5 "$(command -v sshd)" -T | awk '{ $1 = tolower($1) } $1 ~ /^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authorizedkeysfile|allowusers|denyusers|allowgroups|denygroups)$/'; fi
+  if has sshd; then within 5 "$(command -v sshd)" -T | awk '{ $1 = tolower($1) } $1 ~ /^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authorizedkeysfile|authorizedkeyscommand|allowusers|denyusers|allowgroups|denygroups)$/'; fi
 fi
 printf '%s\n' "$users" | while IFS=: read -r name _ _ home _; do
   [ -n "$name" ] || continue

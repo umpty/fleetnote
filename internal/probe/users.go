@@ -170,12 +170,37 @@ func (r *reader) settings(section *section) *server.SSH {
 		return nil
 	}
 
+	r.otherKeys(values["authorizedkeysfile"], values["authorizedkeyscommand"])
+
 	const yes = "yes"
 
 	return &server.SSH{
 		Passwords: values["passwordauthentication"] == yes || values["kbdinteractiveauthentication"] == yes,
 		Root:      safe.Line(values["permitrootlogin"]),
 	}
+}
+
+// otherKeys names the places for keys that the script does not look in.
+func (r *reader) otherKeys(files, command string) {
+	const why = "only .ssh in the home of each user is looked at"
+
+	for _, file := range strings.Fields(files) {
+		file = strings.TrimPrefix(file, "%h/")
+		if file != "none" && file != ".ssh/authorized_keys" && file != ".ssh/authorized_keys2" {
+			r.unread("keys in "+safe.Line(file), why)
+		}
+	}
+
+	if command != "" && command != "none" {
+		r.unread("keys from "+safe.Line(cutProgram(command)), why)
+	}
+}
+
+// cutProgram drops the arguments of a command.
+func cutProgram(command string) string {
+	program, _ := cutWord(command)
+
+	return program
 }
 
 // authorized reads the keys in a file of authorized_keys. Options in front of a key are not shown: they can hold a command.

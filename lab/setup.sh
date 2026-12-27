@@ -29,6 +29,11 @@ getent group sudo > /dev/null || admins=wheel
 groupadd -f "$admins"
 useradd -m -s /bin/sh -G "$admins" boss
 useradd -m -s /bin/sh ruled
+useradd -m -s /bin/sh grouped
+groupadd keepers
+usermod -aG keepers grouped
+echo '%keepers ALL=(ALL) ALL' > /etc/sudoers.d/keepers
+chmod 440 /etc/sudoers.d/keepers
 useradd -m -s /bin/sh gone
 useradd -m -s "$(command -v nologin || echo /sbin/nologin)" robot
 echo 'boss:a long password for a test' | chpasswd
