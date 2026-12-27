@@ -100,6 +100,10 @@ func (r *reader) users() {
 // them can start a service, and the files say nothing about them.
 func (r *reader) sources(section *section) {
 	local := []string{"files", "compat", "systemd", "altfiles", "db", "extrausers"}
+	if section.find("no sssd") != nil {
+		local = append(local, "sss")
+	}
+
 	settings := section.find("nsswitch")
 
 	if settings.is(codeAbsent) {

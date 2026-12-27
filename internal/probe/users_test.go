@@ -331,6 +331,14 @@ func TestSaysWhatAnOrdinaryUserCannotSee(t *testing.T) {
 		"keys of a, b, c, d, e and 2 others: it needs root", "passwords and rules for sudo: it needs root", "settings of the SSH server: it needs root")
 }
 
+func TestDoesNotNameADirectoryThatNobodyUses(t *testing.T) {
+	t.Parallel()
+
+	got := read(t, rootHead+strings.Replace(people, "@> nsswitch\n@. 46\n", "@> nsswitch\npasswd: files sss\n\n@> no sssd\n", 1)+
+		"\n@> passwords\nroot:set:\n"+settingsOfSSH+everybody()+tail)
+	expectUnread(t, got)
+}
+
 func TestSaysWhenTheAccountsAreClosed(t *testing.T) {
 	t.Parallel()
 

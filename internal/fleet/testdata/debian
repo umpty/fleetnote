@@ -165,7 +165,7 @@ sha256:a|2025-01-02T03:04:05.5Z
 @> images root /var/lib/containers/storage/overlay-containers
 [{"id":"1","created":"2025-01-02T03:04:05.5Z"}]
 @. 0
-@> health /var/lib/containers/storage/overlay-containers/aaa/userdata/healthcheck.log
+@> health /var/lib/containers/storage/overlay-containers/aaa
 {"Status":"unhealthy"}
 @. 0
 @= users

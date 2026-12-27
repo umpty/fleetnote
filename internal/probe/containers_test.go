@@ -50,7 +50,7 @@ noise
 @> volatile `+shared+`
 @. 46
 
-@> health /var/lib/containers/storage/overlay-containers/aaa/userdata/healthcheck.log
+@> health /var/lib/containers/storage/overlay-containers/aaa
 {"Status":"unhealthy"}
 
 @= users

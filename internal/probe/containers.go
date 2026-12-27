@@ -221,7 +221,7 @@ func (r *reader) podman(item *item, monitors map[string]monitor) (found []server
 		if beside, runs := monitors[one.ID]; runs && r.isOf(beside, owner) {
 			container.State = stateRunning
 			container.Started = r.startOf(beside)
-			container.Health = r.health(path.Join(folder, one.ID, "userdata", "healthcheck.log"))
+			container.Health = r.health(path.Join(folder, one.ID))
 		}
 
 		found = append(found, container)
@@ -284,9 +284,9 @@ func (r *reader) podmanImages(place, owner string) map[string]*time.Time {
 }
 
 // health reads the log of the checks, which holds what they decided last.
-func (r *reader) health(file string) string {
+func (r *reader) health(container string) string {
 	for _, section := range []*section{r.answer.get("containers"), r.answer.get("users")} {
-		item := section.find("health " + file)
+		item := section.find("health " + container)
 		if item == nil {
 			continue
 		}

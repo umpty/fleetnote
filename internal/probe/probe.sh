@@ -522,9 +522,14 @@ storage() {
     file "podman $1 $folder" "$folder/containers.json" 16777216
     file "volatile $1 $folder" "$folder/volatile-containers.json" 16777216
     file "images $1 $folder" "$2/$driver-images/images.json" 16777216
+    # Its place depends on the version.
     for id in $running; do
-      health=$folder/$id/userdata/healthcheck.log
-      if [ -f "$health" ]; then file "health $health" "$health" 1048576; fi
+      for health in "$3/$driver-containers/$id/healthcheck.log" "$folder/$id/userdata/healthcheck.log"; do
+        if [ -f "$health" ]; then
+          file "health $folder/$id" "$health" 1048576
+          break
+        fi
+      done
     done
   done
 }
@@ -548,7 +553,7 @@ if [ -f /etc/containers/storage.conf ]; then
 fi
 shared=${shared:-/var/lib/containers/storage}
 if [ -d "$shared" ] && [ -x "$shared" ]; then
-  storage root "$shared"
+  storage root "$shared" /run/containers/storage
 elif [ -d "$shared" ] || { [ -d "${shared%/*}" ] && [ ! -x "${shared%/*}" ]; }; then
   item "podman root $shared"
   ended 44
@@ -559,6 +564,11 @@ ended 0
 file passwd /etc/passwd 4194304
 file group /etc/group 4194304
 file nsswitch /etc/nsswitch.conf 65536
+# The Red Hat family names it in that file also where nobody uses it.
+if ! has sssd || { [ "$root" -eq 0 ] && [ -z "$(ls /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf 2> /dev/null)" ]; }; then
+  item "no sssd"
+  ended 0
+fi
 if [ "$root" -eq 0 ]; then
   item passwords
   # A hash never leaves the server.
@@ -605,7 +615,7 @@ printf '%s\n' "$users" | while IFS=: read -r name _ id _ _ home shell; do
     continue
   fi
   if [ "$root" -eq 0 ] || [ "$id" = "$root" ]; then
-    if [ "$home" != / ] && [ -d "$home/.local/share/containers/storage" ]; then storage "$name" "$home/.local/share/containers/storage"; fi
+    if [ "$home" != / ] && [ -d "$home/.local/share/containers/storage" ]; then storage "$name" "$home/.local/share/containers/storage" "/run/user/$id/containers"; fi
   fi
   [ -n "$login" ] || continue
   if ! left "$limit"; then

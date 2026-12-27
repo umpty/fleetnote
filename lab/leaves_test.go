@@ -137,14 +137,14 @@ func (m machine) leavesNothing(t *testing.T, when string, run func()) {
 	t.Errorf("%s, a run left this on the server:\n%s", when, strings.Join(left[:min(len(left), 60)], "\n"))
 }
 
-// quiet waits until the server changes nothing by itself for longer than a session stays after its login.
+// quiet waits until the server changes nothing by itself for longer than a session, or a service that nobody asks, stays.
 func (m machine) quiet(t *testing.T) map[string]string {
 	t.Helper()
 
 	before := m.picture(t)
 
 	for deadline := time.Now().Add(5 * time.Minute); ; {
-		time.Sleep(15 * time.Second)
+		time.Sleep(35 * time.Second)
 
 		after := m.picture(t)
 

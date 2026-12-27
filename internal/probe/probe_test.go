@@ -244,6 +244,11 @@ overlay
 /var/lib/docker/overlay2/x/merged
 4096 100 40 30 1000 900
 
+@> local overlay rw
+overlay
+/var/lib/containers/storage/overlay/x/merged
+@. 1
+
 @> network nfs4 rw
 nas:/a
 /mnt/nas

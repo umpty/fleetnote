@@ -49,37 +49,19 @@ func (r *reader) disks() {
 	closed := map[string]server.Unread{}
 
 	for _, item := range section.items[1:] {
-		rows := lines(item.body)
-		words := strings.Fields(item.name)
+		one, numbers, valid := mounted(item)
 
-		const place, wordCount = 2, 3
-		if len(rows) < place || len(words) != wordCount {
-			continue
+		switch {
+		case !valid:
+		case strings.HasPrefix(item.name, "network "):
+			r.unread("disk "+one.Mount, "it is on the network")
+		default:
+			if space(&one, numbers) {
+				found = append(found, one)
+			} else {
+				closed[one.Device] = server.Unread{Topic: r.topic, What: "disk " + one.Mount, Why: r.closedDisk(item, numbers)}
+			}
 		}
-
-		mount, device := safe.Line(unescape(rows[1])), safe.Line(unescape(rows[0]))
-
-		if words[0] == "network" {
-			r.unread("disk "+mount, "it is on the network")
-
-			continue
-		}
-
-		var numbers string
-		if len(rows) > place {
-			numbers = rows[place]
-		}
-
-		disk, valid := space(numbers)
-		if !valid {
-			closed[device] = server.Unread{Topic: r.topic, What: "disk " + mount, Why: r.closedDisk(item, numbers)}
-
-			continue
-		}
-
-		disk.Mount, disk.Device, disk.Kind = mount, device, safe.Line(words[1])
-		disk.ReadOnly = slices.Contains(strings.Split(words[2], ","), "ro")
-		found = append(found, disk)
 	}
 
 	r.server.Disks = withoutRepeats(found)
@@ -92,6 +74,27 @@ func (r *reader) disks() {
 	for _, device := range slices.Sorted(maps.Keys(closed)) {
 		r.unread(closed[device].What, closed[device].Why)
 	}
+}
+
+// mounted reads the name of an item, such as "local ext4 rw,relatime", and the lines with the device, the path and the
+// numbers of the file system. The disk of a container lies on another one that is counted already.
+func mounted(item *item) (disk server.Disk, numbers string, valid bool) {
+	const device, path, sizes, wordCount = 0, 1, 2, 3
+
+	rows, words := lines(item.body), strings.Fields(item.name)
+	if len(rows) <= path || len(words) != wordCount {
+		return disk, "", false
+	}
+
+	disk.Mount, disk.Device = safe.Line(unescape(rows[path])), safe.Line(unescape(rows[device]))
+	disk.Kind = safe.Line(words[1])
+	disk.ReadOnly = slices.Contains(strings.Split(words[2], ","), "ro")
+
+	if len(rows) > sizes {
+		numbers = rows[sizes]
+	}
+
+	return disk, numbers, disk.Kind != "overlay" || disk.Mount == "/"
 }
 
 // closedDisk tells why the numbers of a disk are missing. The program that gives them answers every error with the same code.
@@ -109,12 +112,12 @@ func (r *reader) closedDisk(item *item, numbers string) string {
 }
 
 // space reads the numbers of the file system: size of a block, blocks, free, available, files, files free.
-func space(row string) (server.Disk, bool) {
+func space(disk *server.Disk, row string) bool {
 	const fields = 6
 
 	words := strings.Fields(row)
 	if len(words) != fields {
-		return server.Disk{}, false
+		return false
 	}
 
 	values := make([]uint64, fields)
@@ -122,7 +125,7 @@ func space(row string) (server.Disk, bool) {
 	for i, word := range words {
 		value, valid := number64(word)
 		if !valid {
-			return server.Disk{}, false
+			return false
 		}
 
 		values[i] = value
@@ -130,16 +133,16 @@ func space(row string) (server.Disk, bool) {
 
 	const block, all, free, available, files, filesFree = 0, 1, 2, 3, 4, 5
 	if values[all] == 0 || values[free] > values[all] {
-		return server.Disk{}, false
+		return false
 	}
 
-	return server.Disk{
-		Size:      values[all] * values[block],
-		Used:      (values[all] - values[free]) * values[block],
-		Available: values[available] * values[block],
-		Files:     values[files],
-		FilesFree: min(values[filesFree], values[files]),
-	}, true
+	disk.Size = values[all] * values[block]
+	disk.Used = (values[all] - values[free]) * values[block]
+	disk.Available = values[available] * values[block]
+	disk.Files = values[files]
+	disk.FilesFree = min(values[filesFree], values[files])
+
+	return true
 }
 
 // withoutRepeats keeps one mount of each file system, the one with the shortest path.
@@ -150,7 +153,7 @@ func withoutRepeats(disks []server.Disk) []server.Disk {
 	kept := []server.Disk{}
 
 	for _, disk := range disks {
-		if disk.Kind == "overlay" && disk.Mount != "/" || seen[disk.Device] {
+		if seen[disk.Device] {
 			continue
 		}
 
