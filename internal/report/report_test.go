@@ -64,9 +64,10 @@ func full(t *testing.T) *server.Server {
 		Ports: []server.Port{{Port: 22, Protocol: "tcp", Program: "sshd", Open: true}, {Port: 53, Protocol: "udp"}},
 		Users: []server.User{
 			{Name: root, Admin: root},
-			{Name: "ops", Admin: "group sudo", Password: "set", Keys: []server.Key{{}, {}}},
-			{Name: "old", Password: "none", Expired: true, Keys: []server.Key{}},
+			{Name: "ops", Admin: "group sudo", Password: "set", SSHPassword: new(true), Keys: []server.Key{{}, {}}},
+			{Name: "old", Password: "none", SSHPassword: new(false), Expired: true, Keys: []server.Key{}},
 		},
+		SSH:     &server.SSH{Limits: []string{"allowusers ops"}},
 		Backups: []server.Backup{{Name: "restic.timer", Last: before(5 * time.Hour)}, {Name: "/srv", Note: "there is nothing at this path"}},
 		Unread:  []server.Unread{{What: "a", Why: "it needs root"}, {What: "b", Why: "no answer"}, {What: "c", Why: "it needs root"}},
 		Findings: []server.Finding{
@@ -92,7 +93,7 @@ func TestWritesAServer(t *testing.T) {
   memory        2.0 GiB of 8.0 GiB left, swap 1.0 GiB of 1.0 GiB left
   containers    1 running, 1 not, oldest image job of 20 days ago
   ports         22/tcp sshd; only local 53/udp
-  users         root (keys not known), ops (group sudo, 2 keys, password), old (no key, empty password, expired)
+  users         root (keys not known), ops (group sudo, 2 keys, password also over SSH), old (no key, empty password not over SSH, expired); over SSH with allowusers ops
   backup        restic.timer 5 hours ago, /srv there is nothing at this path
   not read      a, c: it needs root
                 b: no answer
@@ -158,6 +159,46 @@ func TestWritesOtherFacts(t *testing.T) {
 
 	if facts := report.Facts(one); facts[0].Text != "until 2025-05-31, with Ubuntu Pro until 2030-04-23" || facts[4].Text != "2 scheduled jobs, no failed service" {
 		t.Errorf("facts = %+v", facts)
+	}
+}
+
+func TestDoesNotSayNoneWithoutALook(t *testing.T) {
+	t.Parallel()
+
+	one := full(t)
+	one.Updates = &server.Updates{Missing: []string{"a", "b"}}
+	one.Containers = []server.Container{}
+	one.Jobs = []server.Job{}
+	one.Unread = []server.Unread{{Topic: server.TopicContainers}, {Topic: server.TopicJobs}}
+
+	for _, want := range []report.Fact{
+		{Topic: server.TopicUpdates, Text: "at least 0 waiting, 2 lists missing"},
+		{Topic: server.TopicContainers, Text: "none seen"},
+		{Topic: server.TopicJobs, Text: "0 scheduled jobs seen, 1 failed service"},
+	} {
+		if !slices.Contains(report.Facts(one), want) {
+			t.Errorf("facts = %+v, want %+v in it", report.Facts(one), want)
+		}
+	}
+}
+
+func TestCountsWhatNobodyReads(t *testing.T) {
+	t.Parallel()
+
+	one := full(t)
+	one.ComparedWith = before(words.Day)
+
+	for i := range 150 {
+		one.Unread = append(one.Unread, server.Unread{What: strconv.Itoa(i), Why: "no answer"})
+		one.Changes = append(one.Changes, server.Change{Text: "x"})
+		one.Findings = append(one.Findings, server.Finding{Level: server.Notice, Text: "y"})
+	}
+
+	text := (&report.Report{Servers: []*server.Server{one}}).Text(false)
+	for _, want := range []string{"and 131 more: no answer\n", "changed       and 50 other things\n", "notice        and 52 others\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
 	}
 }
 

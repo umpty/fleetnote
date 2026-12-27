@@ -20,7 +20,7 @@ func (r *reader) restart() {
 		return
 	}
 
-	reasons := asked(section)
+	reasons := r.asked(section)
 	if r.server.System.Container != "" && len(reasons) == 0 {
 		r.unread(topic, "a container runs the kernel of its host")
 
@@ -29,12 +29,22 @@ func (r *reader) restart() {
 
 	installed := kernels(section)
 
-	if reason := installed.newerThan(lines(r.answer.get("system").main())); reason != "" {
+	if reason := installed.newerThan(lines(r.answer.get("system").main().text())); reason != "" {
 		reasons = append(reasons, reason)
 	}
 
-	if r.server.Clock != nil && r.server.Clock.BootedAt != nil {
-		reasons = append(reasons, installedSince(section.item("since"), *r.server.Clock.BootedAt)...)
+	since := section.find("since")
+
+	if since != nil && firstLine(since.text()) == "" {
+		// The code of rpm counts the names that are not installed, so only its silence tells that it failed.
+		why := since.fault()
+		r.unread(topic, cmp.Or(why, "rpm gave no answer"))
+	} else if r.server.Clock != nil && r.server.Clock.BootedAt != nil {
+		reasons = append(reasons, installedSince(since.text(), *r.server.Clock.BootedAt)...)
+	}
+
+	if len(reasons) == 0 && since != nil && firstLine(since.text()) == "" {
+		return
 	}
 
 	if len(reasons) == 0 && !installed.include(r.server.System.Kernel) {
@@ -47,15 +57,15 @@ func (r *reader) restart() {
 }
 
 // asked returns the wish of the system itself, which Debian and Ubuntu write in a file.
-func asked(section *section) []string {
+func (*reader) asked(section *section) []string {
 	const shown = 3
 
-	if firstLine(section.main()) != "required" {
+	if firstLine(section.main().text()) != "required" {
 		return []string{}
 	}
 
 	reason := "the system asks for it"
-	if packages := lines(section.item("packages")); len(packages) > 0 {
+	if packages := lines(section.find("packages").text()); len(packages) > 0 {
 		reason += ", because of " + strings.Join(safe.Lines(packages[:min(len(packages), shown)]), ", ")
 	}
 
@@ -71,7 +81,7 @@ type kernelList struct {
 func kernels(section *section) kernelList {
 	list := kernelList{versions: map[string]string{}}
 
-	for _, line := range lines(section.item("kernels")) {
+	for _, line := range lines(section.find("kernels").text()) {
 		words := strings.Fields(line)
 
 		const state, name, version, count = 0, 1, 2, 3
@@ -87,7 +97,7 @@ func kernels(section *section) kernelList {
 	}
 
 	if !list.packaged {
-		for _, release := range lines(section.item("modules")) {
+		for _, release := range lines(section.find("modules").text()) {
 			list.versions[release] = ""
 		}
 	}
@@ -182,7 +192,7 @@ func installedSince(text string, booted time.Time) []string {
 
 	for _, line := range lines(text) {
 		when, name := cutWord(line)
-		if at, valid := number(when); valid && moment(at).After(booted) {
+		if at, valid := number64(when); valid && moment(at).After(booted) {
 			newer = append(newer, row{name: name, at: at})
 		}
 	}

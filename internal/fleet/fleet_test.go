@@ -1,10 +1,12 @@
 package fleet_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,37 +19,192 @@ import (
 
 const web1 = "web1"
 
-func one(user, system string) *server.Server {
-	return &server.Server{
-		Name: web1, Reached: true, Complete: true, Login: &server.Login{User: user}, System: &server.System{Name: system},
+// crew has a program in the place of ssh, which answers with a file named after the server.
+func crew(t *testing.T, folder string, kept store.Store) fleet.Fleet {
+	t.Helper()
+
+	// A child of another test that starts during the write would hold the file open, and then it cannot run.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+
+	program := filepath.Join(folder, "ssh")
+	write(t, program, `#!/bin/sh
+for name; do
+  if [ "$name" = -G ]; then echo proxyjump hop; exit; fi
+  if [ -e "`+folder+`/$name" ]; then
+    read -r mark
+    sed "s/^@/${mark#mark=}/" "`+folder+`/$name"
+    exec cat > /dev/null
+  fi
+done
+if [ -e "`+folder+`/message" ]; then cat "`+folder+`/message" >&2; fi
+exit 255
+`)
+
+	if err := os.Chmod(program, 0o700); err != nil { //nolint:gosec // it has to run
+		t.Fatalf("chmod: %v", err)
 	}
+
+	return fleet.Fleet{
+		Client: remote.Client{Program: program, Timeout: time.Minute}, Parallel: 2, Thinking: time.Minute, Kept: kept,
+		Read: func(int) {}, Show: func(*server.Server) error { return nil },
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+func answer(user, system string) string {
+	return "\n@= login\n1000\n" + user + "\n\n@. 0 0\n\n@= system\nLinux\n6\n#1\nx86_64\nlab\n\n@. 0 0\n\n@> release\nPRETTY_NAME=" + system +
+		"\n\n@. 0 0\n\n@= end\n"
+}
+
+func look(t *testing.T, crew fleet.Fleet, names ...string) []*server.Server {
+	t.Helper()
+
+	all := make([]hosts.Host, len(names))
+	for i, name := range names {
+		all[i].Name = name
+	}
+
+	found, err := crew.Look(t.Context(), all)
+	if err != nil {
+		t.Fatalf("Look: %v", err)
+	}
+
+	return found
 }
 
 func TestComparesWithTheLastCompleteAnswer(t *testing.T) {
 	t.Parallel()
 
-	kept := store.New(t.TempDir(), "")
+	folder := t.TempDir()
+	kept := store.New(filepath.Join(folder, "answers"), "")
+	crew := crew(t, folder, kept)
 	read := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	path := filepath.Join(folder, web1)
 
-	if err := fleet.Remember([]*server.Server{one("ops", "Debian 12")}, kept, read); err != nil {
+	remember := func(at time.Time) {
+		if err := fleet.Remember(look(t, crew, web1), kept, at); err != nil {
+			t.Fatalf("Remember: %v", err)
+		}
+	}
+
+	write(t, path, answer("ops", "one"))
+	remember(read)
+	write(t, path, strings.TrimSuffix(answer("ops", "two"), "\n@= end\n"))
+	remember(read.AddDate(0, 0, 1))
+
+	write(t, path, answer("ops", "two"))
+	expect(t, look(t, crew, web1)[0], "2026-12-01", "it runs two instead of one", "")
+	write(t, path, answer("root", "two"))
+	expect(t, look(t, crew, web1)[0], "", "", "changes since 2026-12-01: it was read as ops then")
+
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	expect(t, look(t, crew, web1)[0], "2026-12-01", "", "")
+}
+
+// Whatever one server answers, the report about the others is made.
+func TestOneServerDoesNotSpoilTheOthers(t *testing.T) {
+	t.Parallel()
+
+	folder := t.TempDir()
+	names := []string{"bad", "good", "slow"}
+
+	for _, name := range names {
+		write(t, filepath.Join(folder, name), answer("ops", name))
+	}
+
+	crew := crew(t, folder, store.New(filepath.Join(folder, "answers"), ""))
+	crew.Client.Timeout, crew.Thinking = 5*time.Second, time.Second
+	stop := make(chan struct{})
+
+	defer close(stop)
+
+	crew.Show = func(one *server.Server) error {
+		switch one.Name {
+		case "bad":
+			return errors.New(names[len(one.Name)*len(names)])
+		case "slow":
+			<-stop
+		}
+
+		return nil
+	}
+
+	found := look(t, crew, names...)
+
+	const fault = "its answer brought out a mistake in fleetnote: "
+
+	if !strings.HasPrefix(found[0].Failure, fault) || found[0].Reached || found[0].Name != "bad" {
+		t.Errorf("bad = %+v, want a failure that starts with %q", found[0], fault)
+	}
+
+	if !found[1].Complete {
+		t.Errorf("good = %+v, want a complete answer", found[1])
+	}
+
+	if found[2].Failure != "its answer took too long to read" || found[2].Name != "slow" {
+		t.Errorf("slow = %+v, want that it took too long", found[2])
+	}
+}
+
+func TestSaysWhichAnswerIsNotCompared(t *testing.T) {
+	t.Parallel()
+
+	folder := t.TempDir()
+	kept := store.New(filepath.Join(folder, "answers"), "")
+	crew := crew(t, folder, kept)
+
+	write(t, filepath.Join(folder, web1), answer("ops", "one"))
+
+	if err := fleet.Remember(look(t, crew, web1), kept, time.Now()); err != nil {
 		t.Fatalf("Remember: %v", err)
 	}
 
-	broken := one("ops", "Debian 13")
-	broken.Complete = false
-
-	if err := fleet.Remember([]*server.Server{broken}, kept, read.AddDate(0, 0, 1)); err != nil {
-		t.Fatalf("Remember: %v", err)
+	files, err := filepath.Glob(filepath.Join(folder, "answers", "*"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %q, %v", files, err)
 	}
 
-	now, other, lost := one("ops", "Debian 13"), one("root", "Debian 13"), &server.Server{Name: web1}
-	if err := fleet.Compare([]*server.Server{now, other, lost}, kept); err != nil {
-		t.Fatalf("Compare: %v", err)
-	}
+	write(t, files[0], "{")
 
-	expect(t, now, "2026-12-01", "Debian 13 instead of Debian 12", "")
-	expect(t, other, "", "", "changes since 2026-12-01: it was read as ops then")
-	expect(t, lost, "2026-12-01", "", "")
+	found, err := crew.Look(t.Context(), []hosts.Host{{Name: web1}})
+	if err == nil || !strings.HasPrefix(err.Error(), "web1 is not compared with the last time") || !found[0].Complete {
+		t.Errorf("Look = %+v, %v, want a server and an error", found[0], err)
+	}
+}
+
+// Behind a jump host the key that ssh does not know can be the one of the jump host.
+func TestNamesTheMachineOfAKey(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ message, want string }{
+		{
+			"No ED25519 host key is known for [jump.example]:2222 and you have requested strict checking.\r\nHost key verification failed.\r\n",
+			"ssh does not know the host key of [jump.example]:2222",
+		},
+		{"Host key verification failed.\n", "ssh does not know the host key of hop, on the way to it"},
+		{
+			"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key for jump.example has changed and you have requested strict checking.\nHost key verification failed.\n",
+			"the host key of jump.example is not the one that ssh knows",
+		},
+	} {
+		folder := t.TempDir()
+		write(t, filepath.Join(folder, "message"), test.message)
+
+		if got := look(t, crew(t, folder, store.New(folder, "")), web1)[0].Failure; got != test.want {
+			t.Errorf("failure = %q, want %q", got, test.want)
+		}
+	}
 }
 
 // The command that is printed has to reach the shell as the words that were meant, whatever the name is.
@@ -56,19 +213,13 @@ func TestPrintsACommandThatIsSafeToCopy(t *testing.T) {
 
 	folder := t.TempDir()
 
-	program := filepath.Join(folder, "ssh")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\necho 'Host key verification failed.' >&2\nexit 255\n"), 0o700); err != nil { //nolint:gosec // it has to run
-		t.Fatalf("write: %v", err)
-	}
+	write(t, filepath.Join(folder, "message"), "Host key verification failed.\n")
 
-	crew := fleet.Fleet{
-		Client:   remote.Client{Program: program, Config: "/my files/it's", Timeout: time.Minute},
-		Parallel: 1,
-		Read:     func(int) {},
-	}
+	crew := crew(t, folder, store.New(folder, ""))
+	crew.Client.Config = "/my files/it's"
 
 	for _, name := range []string{web1, "a;id", "it's$(id)", "~root", "`id`"} {
-		found := crew.Look(t.Context(), []hosts.Host{{Name: name}})
+		found := look(t, crew, name)
 
 		command, valid := strings.CutPrefix(found[0].Advice, "connect once and compare the key: ")
 		if !valid {

@@ -160,8 +160,8 @@ func notes(one *server.Server) []note {
 		found = append(found, note{Text: one.Advice})
 	}
 
-	for _, finding := range one.Findings {
-		found = append(found, note{Kind: string(finding.Level), Class: string(finding.Level), Text: finding.Text})
+	for _, finding := range report.Findings(one) {
+		found = append(found, note{Kind: finding.Label, Class: finding.Label, Text: finding.Text})
 	}
 
 	for _, line := range report.Changed(one) {

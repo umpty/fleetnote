@@ -3,7 +3,10 @@
 // A pointer or a list that is nil was not read. An empty list was read and is empty.
 package server
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Server is everything that was read from one server.
 type Server struct {
@@ -95,8 +98,10 @@ type Updates struct {
 	// ListedAt is when the server last refreshed its list of packages.
 	ListedAt *time.Time `json:"listed_at"`
 	// SecurityKnown says whether the system tells which updates are for security.
-	SecurityKnown bool     `json:"security_known"`
-	Waiting       []Update `json:"waiting"`
+	SecurityKnown bool `json:"security_known"`
+	// Missing names the lists of packages that the server should have and does not. There may be more waiting then.
+	Missing []string `json:"missing"`
+	Waiting []Update `json:"waiting"`
 }
 
 // Update is one waiting package.
@@ -144,11 +149,15 @@ type Job struct {
 	Next *time.Time `json:"next"`
 	// Result is ok, failed or empty when it is not known.
 	Result string `json:"result,omitempty"`
+	// Digest changes with the command, or with the contents of a script. It is made with a secret of this machine,
+	// because a command can hold a password.
+	Digest string `json:"digest,omitempty"`
 }
 
 // Container is a container on the server, running or not.
 type Container struct {
 	Engine  string     `json:"engine"`
+	Owner   string     `json:"owner"`
 	Name    string     `json:"name"`
 	Image   string     `json:"image"`
 	State   string     `json:"state"`
@@ -175,10 +184,14 @@ type User struct {
 	Shell string `json:"shell"`
 	// Admin is what makes the account an administrator, such as a group.
 	Admin string `json:"admin,omitempty"`
+	// Rules changes with the rules for sudo that hold for the user.
+	Rules string `json:"rules,omitempty"`
 	// Password is set, locked, none or empty when it is not known.
 	Password string `json:"password,omitempty"`
 	Expired  bool   `json:"expired"`
-	Keys     []Key  `json:"keys"`
+	// SSHPassword says whether the user may use a password over SSH. Nil when it is not known.
+	SSHPassword *bool `json:"ssh_password"`
+	Keys        []Key `json:"keys"`
 }
 
 // The states of a password.
@@ -193,12 +206,17 @@ type Key struct {
 	Kind        string `json:"kind"`
 	Fingerprint string `json:"fingerprint"`
 	Comment     string `json:"comment,omitempty"`
+	// Limited says that options stand in front of the key, such as a command. Digest changes with them.
+	Limited bool   `json:"limited"`
+	Digest  string `json:"digest,omitempty"`
 }
 
 // SSH holds the settings of the SSH server that decide who gets in.
 type SSH struct {
 	Passwords bool   `json:"passwords"`
 	Root      string `json:"root"`
+	// Limits are the settings that let only some users in, or keep some out.
+	Limits []string `json:"limits"`
 }
 
 // Backup is a sign of a backup.
@@ -212,8 +230,14 @@ type Backup struct {
 
 // Unread names something that was looked for and could not be read.
 type Unread struct {
-	What string `json:"what"`
-	Why  string `json:"why"`
+	Topic Topic  `json:"topic,omitempty"`
+	What  string `json:"what"`
+	Why   string `json:"why"`
+}
+
+// Missed reports whether a part of a topic could not be read, so that there can be more than what is known.
+func (s *Server) Missed(topic Topic) bool {
+	return slices.ContainsFunc(s.Unread, func(one Unread) bool { return one.Topic == topic })
 }
 
 // Level says how certain it is that a finding needs work.

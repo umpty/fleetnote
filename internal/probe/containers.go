@@ -1,6 +1,8 @@
 package probe
 
 import (
+	"encoding/json"
+	"path"
 	"strings"
 	"time"
 
@@ -8,45 +10,103 @@ import (
 	"github.com/umpty/fleetnote/internal/server"
 )
 
-// closed is the note of the script about something that this user may not read.
-const closed = "closed"
+const (
+	dockerTopic   = "containers of docker"
+	rootUser      = "root"
+	stateRunning  = "running"
+	stateStopped  = "stopped"
+	engineDocker  = "docker"
+	enginePodman  = "podman"
+	noSenseReason = "it makes no sense"
+)
 
+// containers stay unknown when an engine that is there did not answer, because an empty list would say too much.
 func (r *reader) containers() {
 	section := r.answer.get("containers")
-	if section == nil {
+	accounts := r.answer.get("users")
+
+	if section == nil || accounts == nil {
 		return
 	}
 
-	for _, note := range section.notes {
-		r.unread(containerNote(note))
-	}
-
-	asked := false
 	found := []server.Container{}
+	whole := true
 
 	for _, item := range section.items[1:] {
-		if !strings.Contains(item.name, " ") {
-			asked = true
-			found = append(found, ofEngine(item, section.item(item.name+" images"))...)
+		if !strings.HasPrefix(item.name, engineDocker) || item.name == "docker images" {
+			continue
 		}
+
+		if why := closedDocker(item); why != "" {
+			r.unread(dockerTopic, why)
+
+			whole = whole && item.name == "docker rootless"
+
+			continue
+		}
+
+		found = append(found, r.docker(item, section.find("docker images"))...)
 	}
 
-	if asked && !failed(section) || !asked && len(section.notes) == 0 {
+	monitors := monitors(section.find("conmon").text())
+
+	for _, item := range append(section.items[1:len(section.items):len(section.items)], accounts.items[1:]...) {
+		if !strings.HasPrefix(item.name, "podman ") && !strings.HasPrefix(item.name, "volatile ") {
+			continue
+		}
+
+		containers, valid := r.podman(item, monitors)
+		found = append(found, containers...)
+		whole = whole && valid
+	}
+
+	if !r.server.Login.Root {
+		r.unread("containers of podman of other users", needsRoot)
+	}
+
+	if len(found) > mostRows {
+		r.unread("some containers", "there are too many")
+		found = found[:mostRows]
+	}
+
+	if whole || len(found) > 0 {
 		r.server.Containers = found
 	}
 }
 
-func ofEngine(engine item, images string) []server.Container {
+// closedDocker returns why docker was not asked, and nothing when it answered.
+func closedDocker(item *item) string {
+	switch item.name {
+	case "docker rootless":
+		return "some of it runs without root, for one user only"
+	case "docker stopped":
+		return "it does not run, and a question would start it"
+	case "docker closed":
+		return "it needs root or the group docker"
+	case "docker missing":
+		return "the server has no docker command that leaves nothing behind"
+	default:
+		if item.fault() != "" {
+			return "it gave no answer"
+		}
+
+		return ""
+	}
+}
+
+func (r *reader) docker(containers, images *item) []server.Container {
 	built := map[string]*time.Time{}
 
-	for _, line := range lines(images) {
-		id, date, _ := strings.Cut(line, "|")
-		built[id] = iso(date)
+	if images != nil && r.whole(images, "age of the images of docker") {
+		for _, line := range lines(images.text()) {
+			id, date, _ := strings.Cut(line, "|")
+			built[id] = iso(date)
+		}
 	}
 
 	var found []server.Container
 
-	for _, line := range lines(engine.body) {
+	for _, line := range r.rows(containers, dockerTopic) {
 		const name, image, id, state, started, health, count = 0, 1, 2, 3, 4, 5, 6
 
 		fields := strings.Split(line, "|")
@@ -55,7 +115,8 @@ func ofEngine(engine item, images string) []server.Container {
 		}
 
 		found = append(found, server.Container{
-			Engine:  engine.name,
+			Engine:  engineDocker,
+			Owner:   rootUser,
 			Name:    safe.Line(strings.TrimPrefix(fields[name], "/")),
 			Image:   safe.Line(fields[image]),
 			State:   safe.Line(fields[state]),
@@ -68,28 +129,161 @@ func ofEngine(engine item, images string) []server.Container {
 	return found
 }
 
-// failed reports whether an engine did not answer, so that an empty list would say too much.
-func failed(section *section) bool {
-	for _, note := range section.notes {
-		if note.code != "users" && note.code != closed {
-			return true
+// monitor is a conmon, the process beside each running container of podman.
+type monitor struct {
+	user  string
+	ticks uint64
+}
+
+func monitors(text string) map[string]monitor {
+	found := map[string]monitor{}
+
+	for _, line := range lines(text) {
+		words := strings.Fields(line)
+
+		const user, ticks, id, count = 0, 1, 2, 3
+		if len(words) != count {
+			continue
+		}
+
+		if value, valid := number64(words[ticks]); valid {
+			found[words[id]] = monitor{user: words[user], ticks: value}
 		}
 	}
 
-	return false
+	return found
 }
 
-func containerNote(note note) (what, why string) {
-	switch {
-	case note.topic == "docker" && note.code == closed:
-		return "containers of docker", "it needs root or the group docker"
-	case note.code == closed:
-		return "containers of podman of other users", needsRoot
-	case note.code == "users":
-		return "containers of podman of other users", "it tells each user only about its own"
-	case note.code == "client":
-		return "containers of docker", "the server has no docker command"
-	default:
-		return "containers of " + safe.Line(note.topic), "it gave no answer"
+// stored is a container in the storage of podman. The text in Metadata is a document of its own.
+type stored struct {
+	ID       string   `json:"id"`
+	Names    []string `json:"names"`
+	Image    string   `json:"image"`
+	Metadata string   `json:"metadata"`
+}
+
+type metadata struct {
+	Image string `json:"image-name"`
+	Name  string `json:"name"`
+}
+
+// podman reads the containers of one user from the files of the storage. Without a file there are none.
+func (r *reader) podman(item *item, monitors map[string]monitor) (found []server.Container, valid bool) {
+	_, place, _ := strings.Cut(item.name, " ")
+	owner, folder, _ := strings.Cut(place, " ")
+
+	if item.is(codeAbsent) {
+		return nil, true
 	}
+
+	what := "containers of podman of " + safe.Line(owner)
+	if !r.whole(item, what) {
+		return nil, false
+	}
+
+	var containers []stored
+	if err := json.Unmarshal([]byte(item.body), &containers); err != nil {
+		r.unread(what, noSenseReason)
+
+		return nil, false
+	}
+
+	built := r.podmanImages(place, owner)
+
+	for _, one := range containers {
+		var about metadata
+
+		// Other programs keep containers in the same storage, without a name that podman gave them.
+		if json.Unmarshal([]byte(one.Metadata), &about) != nil || about.Name == "" {
+			continue
+		}
+
+		container := server.Container{
+			Engine: enginePodman, Owner: safe.Line(owner), Name: safe.Line(about.Name), Image: safe.Line(about.Image),
+			State: stateStopped, Built: built[one.Image],
+		}
+
+		if monitor, runs := monitors[one.ID]; runs && r.isOf(monitor, owner) {
+			container.State = stateRunning
+			container.Started = r.startOf(monitor)
+			container.Health = r.health(path.Join(folder, one.ID, "userdata", "healthcheck.log"))
+		}
+
+		found = append(found, container)
+	}
+
+	return found, true
+}
+
+// isOf reports whether a monitor belongs to the owner of the storage, so that nobody can make another container look alive.
+func (r *reader) isOf(monitor monitor, owner string) bool {
+	if owner == rootUser {
+		return monitor.user == "0"
+	}
+
+	return r.ids()[owner] == monitor.user
+}
+
+func (r *reader) startOf(monitor monitor) *time.Time {
+	const perSecond = 100
+
+	if r.server.Clock == nil || r.server.Clock.BootedAt == nil {
+		return nil
+	}
+
+	at := moment(uint64(max(0, r.server.Clock.BootedAt.Unix())) + monitor.ticks/perSecond)
+
+	return &at
+}
+
+func (r *reader) podmanImages(place, owner string) map[string]*time.Time {
+	built := map[string]*time.Time{}
+
+	for _, section := range []*section{r.answer.get("containers"), r.answer.get("users")} {
+		item := section.find("images " + place)
+		if item == nil || item.is(codeAbsent) {
+			continue
+		}
+
+		var images []struct {
+			ID      string `json:"id"`
+			Created string `json:"created"`
+		}
+
+		if !r.whole(item, "age of the images of "+safe.Line(owner)) {
+			continue
+		}
+
+		if err := json.Unmarshal([]byte(item.body), &images); err != nil {
+			r.unread("age of the images of "+safe.Line(owner), noSenseReason)
+
+			continue
+		}
+
+		for _, image := range images {
+			built[image.ID] = iso(image.Created)
+		}
+	}
+
+	return built
+}
+
+// health reads the log of the checks, which holds what they decided last.
+func (r *reader) health(file string) string {
+	for _, section := range []*section{r.answer.get("containers"), r.answer.get("users")} {
+		item := section.find("health " + file)
+		if item == nil {
+			continue
+		}
+
+		var log struct {
+			Status string `json:"Status"`
+		}
+
+		if r.whole(item, "health of a container") && json.Unmarshal([]byte(item.body), &log) == nil {
+			return safe.Line(log.Status)
+		}
+	}
+
+	return ""
 }

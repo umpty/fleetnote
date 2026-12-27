@@ -22,7 +22,7 @@ func (r *reader) backups() {
 			continue
 		}
 
-		backup, why := files(item.body)
+		backup, why := files(item, r.server.Login.Root)
 		backup.Name = safe.Line(path)
 
 		if why != "" {
@@ -41,11 +41,11 @@ func (r *reader) backupServices() []server.Backup {
 	found := []server.Backup{}
 
 	services := map[string]map[string]string{}
-	for _, block := range blocks(r.answer.get("jobs").item("services")) {
+	for _, block := range blocks(r.answer.get("jobs").find("services").text()) {
 		services[block["Id"]] = block
 	}
 
-	for _, block := range blocks(r.answer.get("jobs").item("timers")) {
+	for _, block := range blocks(r.answer.get("jobs").find("timers").text()) {
 		if !tools.MatchString(block["Id"]) || block["Id"] == "dpkg-db-backup.timer" || block["ActiveState"] != "active" {
 			continue
 		}
@@ -70,29 +70,24 @@ func (r *reader) backupServices() []server.Backup {
 	return found
 }
 
-// files reads the time and size of the newest file, how many there are, and whether all of them were seen.
-func files(text string) (backup server.Backup, why string) {
-	rows := lines(text)
-	if len(rows) == 0 {
-		return backup, "it gave no answer in time"
-	}
+// files reads the time and size of the newest file, and whether all of them were seen.
+func files(item *item, root bool) (backup server.Backup, why string) {
+	why = item.fault()
 
-	switch rows[0] {
-	case "missing":
+	switch {
+	case item.is(codeAbsent):
 		return server.Backup{Failed: true, Note: "there is nothing at this path"}, ""
-	case closed:
-		return backup, needsRoot
-	default:
+	case item.is(codeNothing):
+		why = "a part of it could not be read"
+		if !root {
+			why = "a part of it needs root"
+		}
 	}
 
-	if rows[len(rows)-1] == closed {
-		why = "a part of it needs root or took too long"
-	}
+	rows := strings.Fields(item.text())
 
-	words := strings.Fields(rows[0])
-
-	const fields = 2
-	if len(words) != fields {
+	const at, size, count = 0, 1, 3
+	if len(rows) != count {
 		if why == "" {
 			backup.Failed = true
 			backup.Note = "there is no file in it"
@@ -101,9 +96,9 @@ func files(text string) (backup server.Backup, why string) {
 		return backup, why
 	}
 
-	backup.Last = newest(rows[:1])
+	backup.Last = newest(rows[at : at+1])
 
-	if words[1] == "0" {
+	if rows[size] == "0" {
 		backup.Failed = true
 		backup.Note = "the newest file is empty"
 	}

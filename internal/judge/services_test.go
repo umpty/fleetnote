@@ -33,6 +33,13 @@ func TestJudgesUpdatesAndRestart(t *testing.T) {
 		"notice updates: 2 updates for security wait",
 		"notice updates: its list of packages is 40 days old, so newer updates are not known",
 		"notice restart: a restart is needed: this; that and 1 other reason")
+
+	one = healthy()
+	one.Updates = &server.Updates{Missing: []string{"a"}}
+	expect(t, one, "notice updates: 1 list of packages is missing, so more updates can be waiting")
+
+	one.Updates.Missing = append(one.Updates.Missing, "b")
+	expect(t, one, "notice updates: 2 lists of packages are missing, so more updates can be waiting")
 }
 
 func TestJudgesCertificates(t *testing.T) {
@@ -57,7 +64,7 @@ func TestJudgesCertificates(t *testing.T) {
 	}
 	one.Certificates[5].Names = nil
 	one.Certificates = append(one.Certificates, certificate("named", 90*words.Day, -3*words.Day, true))
-	one.Certificates[8].Seen = []string{"/a"}
+	one.Certificates[8].Seen = []string{"/a", "/b", "/c", "/d"}
 
 	expect(t, one,
 		"fault certificates: a certificate without a name ended 3 days ago (port 443, /a)",
@@ -66,7 +73,7 @@ func TestJudgesCertificates(t *testing.T) {
 		"notice certificates: yearly ends in 20 days (port 443, /a)",
 		"notice certificates: short and late ends in 24 hours (port 443, /a)",
 		"notice certificates: lying around ended 3 days ago, and nothing was seen to use it (port 443, /a)",
-		"notice certificates: named ended 3 days ago, and a setting names it (/a)")
+		"notice certificates: named ended 3 days ago, and a setting names it (/a, /b, /c and 1 other place)")
 
 	one.Clock = nil
 	expect(t, one)
@@ -125,7 +132,7 @@ func TestJudgesContainersUsersAndBackups(t *testing.T) {
 	one := healthy()
 	one.Containers = []server.Container{
 		{Name: "loop", State: "restarting"},
-		{Name: "ill", State: running, Health: "unhealthy"},
+		{Name: "ill", Owner: "web", State: running, Health: "unhealthy"},
 		{Name: "was ill", State: "exited", Health: "unhealthy", Built: before(900 * words.Day)},
 		{Name: "old", State: running, Image: "nginx:1.19", Built: before(400 * words.Day)},
 		{Name: "new", State: running, Built: before(300 * words.Day)},
@@ -140,7 +147,7 @@ func TestJudgesContainersUsersAndBackups(t *testing.T) {
 
 	expect(t, one,
 		"fault containers: loop is restarting",
-		"fault containers: ill is unhealthy",
+		"fault containers: ill of web is unhealthy",
 		"fault backup: /a: there is nothing at this path",
 		"notice containers: old runs an image of 400 days old (nginx:1.19)",
 		"notice users: a has an empty password",

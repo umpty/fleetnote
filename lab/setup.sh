@@ -16,7 +16,7 @@ elif command -v zypper > /dev/null; then
   zypper --non-interactive install openssh-server openssh-clients systemd cron nginx openssl iproute2 sudo procps util-linux findutils gawk
 elif command -v apk > /dev/null; then
   apk update
-  apk add openssh openrc nginx openssl iproute2 sudo shadow procps
+  apk add openssh openrc nginx openssl iproute2 sudo shadow procps findutils
 elif command -v pacman > /dev/null; then
   pacman -Sy --noconfirm archlinux-keyring
   pacman -S --noconfirm --needed openssh cronie nginx openssl iproute2 sudo procps-ng
@@ -42,6 +42,35 @@ usermod -p '*' ruled
 usermod -e 2020-01-01 gone
 echo 'ruled ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ruled
 chmod 440 /etc/sudoers.d/ruled
+
+# The ways to give rights that a look for one name at the start of a line does not see.
+for name in carl dora erin numbered; do useradd -m -s /bin/sh "$name"; done
+printf 'User_Alias TEAM = erin\ncarl, dora ALL=(ALL) ALL\nTEAM ALL=(ALL) /usr/bin/true\n#%s ALL=(ALL) ALL\n' "$(id -u numbered)" > /etc/sudoers-of-others
+rules=/etc/sudoers
+if [ ! -e "$rules" ]; then cp /usr/etc/sudoers "$rules"; fi
+echo '#include /etc/sudoers-of-others' >> "$rules"
+chmod 440 /etc/sudoers-of-others
+
+mkdir -p ~carl/.ssh
+ssh-keygen -q -t ed25519 -N '' -C '' -f /tmp/key
+awk '{ for (i = 1; i <= 201; i++) printf "%s %s %0400d\n", $1, $2, i }' /tmp/key.pub > ~carl/.ssh/authorized_keys
+rm /tmp/key /tmp/key.pub
+chown -R carl ~carl
+chmod 700 ~carl
+
+lines='PasswordAuthentication no\nChallengeResponseAuthentication no'
+match='Match User carl\n  PasswordAuthentication yes'
+settings=/etc/ssh/sshd_config
+if [ ! -e "$settings" ] || grep -qi '^include.*sshd_config.d' "$settings"; then
+  mkdir -p /etc/ssh/sshd_config.d
+  printf "$lines\n$match\n" > /etc/ssh/sshd_config.d/00-lab.conf
+else
+  sed -i "1i $lines" "$settings"
+  printf "$match\n" >> "$settings"
+fi
+
+mkdir -p /closed/disk
+chmod 700 /closed
 
 mkdir -p ~grouped/.ssh
 mkfifo ~grouped/.ssh/authorized_keys
@@ -70,8 +99,25 @@ http {
     ssl_certificate "/etc/lab/other.pem";
     ssl_certificate_key /etc/lab/other.key;
   }
+  server {
+    listen 443 ssl;
+    server_name NAMES zz-last.example;
+    ssl_certificate /etc/lab/$ssl_server_name.pem;
+    ssl_certificate_key /etc/lab/$ssl_server_name.key;
+  }
 }
 END
+sed -i "s/NAMES/$(seq -s ' ' -f 'n%g.example' 1 55)/" /etc/nginx/nginx.conf
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/lab/zz-last.example.key -out /etc/lab/zz-last.example.pem -days 3 -subj /CN=zz-last.example
+chmod 644 /etc/lab/zz-last.example.key
+
+# What an ordinary user can put in a place that a setting names.
+mkfifo ~ops/pipe.pem
+ln -s /dev/zero ~ops/zero.pem
+ln -s /etc/lab/other.pem ~ops/theirs.pem
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out ~ops/own.pem -days 90 -subj /CN=own.example
+chown -h ops ~ops/*.pem
+for name in pipe zero theirs own; do printf 'ssl_certificate %s/%s.pem;\n' ~ops "$name"; done > /etc/nginx/conf.d/user.conf
 
 # The settings of servers that do not run here, in the forms that their manuals show.
 mkdir -p /etc/haproxy/certs /etc/caddy /etc/postfix /etc/dovecot/conf.d /etc/httpd/conf.d /etc/apache2/sites-enabled /etc/apache2/sites-available
@@ -79,6 +125,11 @@ for name in proxy1 proxy2 mail1 mail2 mail3 imap1 imap2 web1 web2 caddy1 unused;
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "/etc/lab/$name.key" -out "/etc/lab/$name.pem" -days 90 -subj "/CN=$name.example"
 done
 cat /etc/lab/proxy1.pem /etc/lab/proxy1.key > /etc/haproxy/certs/proxy1.pem
+mkdir /etc/lab/many
+for number in $(seq 210); do
+  openssl req -x509 -key /etc/lab/proxy1.key -out "/etc/lab/many/many$number.pem" -days 90 -subj "/CN=many$number.example"
+  echo "ssl_certificate /etc/lab/many/many$number.pem;" >> /etc/nginx/conf.d/user.conf
+done
 printf 'frontend web\n    bind :443 ssl crt /etc/haproxy/certs/ alpn h2\n    bind *:8443 ssl crt /etc/lab/proxy2.pem\n' > /etc/haproxy/haproxy.cfg
 printf 'smtpd_tls_cert_file = /etc/lab/mail1.pem\nsmtpd_tls_chain_files = /etc/lab/mail2.pem, /etc/lab/mail3.pem\nmyhostname=x\n' > /etc/postfix/main.cf
 printf 'ssl_cert = </etc/lab/imap1.pem\n' > /etc/dovecot/conf.d/10-ssl.conf
@@ -103,7 +154,9 @@ if [ -d /etc/systemd/system ]; then
   printf '[Timer]\nOnBootSec=50h\nUnit=restic.service\n[Install]\nWantedBy=timers.target\n' > later.timer
   # There is no terminal for these in a container, so they fail some time after the start.
   systemctl mask getty@tty1.service console-getty.service
-  systemctl enable restic.timer later.timer nginx
+  printf '[Service]\nExecStart=/bin/sleep 100000\n' > sleeper.service
+  printf '[Socket]\nListenStream=8443\n[Install]\nWantedBy=sockets.target\n' > sleeper.socket
+  systemctl enable restic.timer later.timer nginx sleeper.socket
   systemctl enable ssh 2> /dev/null || systemctl enable sshd
   printf '#!/bin/sh\nexec /sbin/init\n' > /start
 else
@@ -112,7 +165,7 @@ fi
 chmod +x /start
 
 mkdir -p /etc/cron.d /var/spool/cron
-printf 'SECRET=very-secret-1\n7 5 * * 1 root TOKEN=very-secret-2 /usr/bin/true --password very-secret-3 | logger -t x\n' > /etc/cron.d/lab
+printf 'SECRET=very-secret-1\n7 5 * * 1 root TOKEN=very-secret-2 /usr/bin/true --password very-secret-3 | logger -t x\n8 5 * * 1 root mysqldump -pS3cret!very-secret-9 db\n9 5 * * 1 root curl -s https://x.example/{very-secret-10}\n' > /etc/cron.d/lab
 if command -v crontab > /dev/null; then
   printf '@daily fetch -u me:very-secret-4 https://example.org\n' | crontab -
   printf '*/5 * * * * "very-secret-5" x\n' | crontab -u ops -

@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -14,9 +15,9 @@ func (r *reader) memory() {
 
 	values := map[string]uint64{}
 
-	for _, line := range lines(r.answer.get("memory").main()) {
+	for _, line := range lines(r.answer.get("memory").main().text()) {
 		name, amount, _ := strings.Cut(line, ": ")
-		if value, valid := number(amount); valid {
+		if value, valid := number64(amount); valid {
 			values[name] = value * unit
 		}
 	}
@@ -44,7 +45,8 @@ func (r *reader) disks() {
 		return
 	}
 
-	r.server.Disks = []server.Disk{}
+	found := []server.Disk{}
+	closed := map[string]server.Unread{}
 
 	for _, item := range section.items[1:] {
 		rows := lines(item.body)
@@ -55,7 +57,7 @@ func (r *reader) disks() {
 			continue
 		}
 
-		mount := safe.Line(unescape(rows[1]))
+		mount, device := safe.Line(unescape(rows[1])), safe.Line(unescape(rows[0]))
 
 		if words[0] == "network" {
 			r.unread("disk "+mount, "it is on the network")
@@ -63,22 +65,47 @@ func (r *reader) disks() {
 			continue
 		}
 
-		if len(rows) == place {
-			r.unread("disk "+mount, "it gave no answer")
+		var numbers string
+		if len(rows) > place {
+			numbers = rows[place]
+		}
+
+		disk, valid := space(numbers)
+		if !valid {
+			closed[device] = server.Unread{Topic: r.topic, What: "disk " + mount, Why: r.closedDisk(item, numbers)}
 
 			continue
 		}
 
-		if disk, valid := space(rows[place]); valid {
-			disk.Mount = mount
-			disk.Device = safe.Line(unescape(rows[0]))
-			disk.Kind = safe.Line(words[1])
-			disk.ReadOnly = slices.Contains(strings.Split(words[2], ","), "ro")
-			r.server.Disks = append(r.server.Disks, disk)
-		}
+		disk.Mount, disk.Device, disk.Kind = mount, device, safe.Line(words[1])
+		disk.ReadOnly = slices.Contains(strings.Split(words[2], ","), "ro")
+		found = append(found, disk)
 	}
 
-	r.server.Disks = withoutRepeats(r.server.Disks)
+	r.server.Disks = withoutRepeats(found)
+
+	// A disk that is mounted twice is known when one of its places could be read.
+	for _, disk := range found {
+		delete(closed, disk.Device)
+	}
+
+	for _, device := range slices.Sorted(maps.Keys(closed)) {
+		r.unread(closed[device].What, closed[device].Why)
+	}
+}
+
+// closedDisk tells why the numbers of a disk are missing. The program that gives them answers every error with the same code.
+func (r *reader) closedDisk(item *item, numbers string) string {
+	switch why := item.fault(); {
+	case item.is(codeNothing) && !r.server.Login.Root:
+		return needsRoot
+	case why == "" && numbers != "":
+		return "its numbers make no sense"
+	case why == "":
+		return "it gave no answer"
+	default:
+		return why
+	}
 }
 
 // space reads the numbers of the file system: size of a block, blocks, free, available, files, files free.
@@ -93,7 +120,7 @@ func space(row string) (server.Disk, bool) {
 	values := make([]uint64, fields)
 
 	for i, word := range words {
-		value, valid := number(word)
+		value, valid := number64(word)
 		if !valid {
 			return server.Disk{}, false
 		}

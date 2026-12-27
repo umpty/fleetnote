@@ -1,0 +1,90 @@
+@= login
+1000
+ops
+@. 0 0
+@= system
+Linux
+6.12.5-0-lts
+#1
+x86_64
+lab
+@. 0 0
+@> release
+ID=alpine
+VERSION_ID=3.23.4
+PRETTY_NAME="Alpine Linux v3.23"
+@. 0
+@= updates
+@. 0 0
+@> dnf5
+[{"id":"fedora"},{"id":"updates"}]
+@. 0 1048576
+@> times
+1798200334 /var/cache/libdnf5/fedora-0123456789abcdef/repodata/primary.xml.zst
+@. 0 1048576
+@> all
+{"upgrades":[{"name":"curl","arch":"x86_64","evr":"8.21-2"}]}
+@. 100 4194304
+@> security
+{"upgrades":[{"name":"curl","arch":"x86_64","evr":"8.21-2"}]}
+@. 100 4194304
+@> installed
+curl x86_64 0:8.21-1
+@. 0 4194304
+@= updates
+@. 0 0
+@> dnf
+list baseos 1798200334
+missing appstream
+advisories
+package curl.x86_64 7.76.1-43.el9 7.76.1-44.el9 True
+whole
+@. 0 4194304
+@= updates
+@. 0 0
+@> apk
+https://a.example/main
+@. 0 1048576
+@> times
+1798200334 /etc/apk/cache/APKINDEX.1.tar.gz
+@. 0 1048576
+@> list
+WARNING: opening from cache https://a.example/main: No such file or directory
+busybox-binsh-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [upgradable from: busybox-binsh-1.38.0-r9]
+@. 0 4194304
+@= updates
+@. 0 0
+@> pacman
+core
+@. 0 65536
+@> times
+1798200334 /var/lib/pacman/sync/core.db
+@. 0 1048576
+@> list
+linux 6.12.1-1 -> 6.12.2-1
+@. 0 4194304
+@= restart
+@. 0 0
+@> since
+1798290000 systemd 252-1.x86_64
+@. 0 1048576
+@= jobs
+none
+@. 0 0
+@> openrc
+nginx
+@. 0 0
+@> own
+@reboot X=1 run
+@. 0 1048576
+@= users
+@. 0 0
+@> passwd
+ops:x:1000:1000::/home/ops:/bin/sh
+@. 0
+@> group
+docker:x:9:ops
+@. 0
+@> nsswitch
+@. 46
+@= end

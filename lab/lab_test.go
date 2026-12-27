@@ -79,13 +79,15 @@ func start(t *testing.T, arguments ...string) machine {
 	arguments = append([]string{
 		"run", "--detach", "--hostname", "lab", "--publish", "127.0.0.1::22", "--cpus", "1", "--memory", "512m",
 		"--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--env", "container=docker",
+		"--volume", "/closed/disk",
 	}, arguments...)
 	id := shell(t, "docker", append(arguments, name)...)
 	t.Cleanup(func() { shell(t, "docker", "rm", "--force", id) })
 
 	made := machine{id: id, folder: t.TempDir()}
-	made.binary = filepath.Join(made.folder, "fleetnote")
-	shell(t, "go", "build", "-o", made.binary, "../cmd/fleetnote")
+	// A layer of an image keeps no change of the times only, which is all that apt leaves on a list that is the same.
+	made.truth(t, "chmod 644 /var/lib/apt/lists/*Release 2> /dev/null || true")
+	made.binary = binary(t, made.folder)
 	made.connect(t)
 
 	return made
@@ -217,23 +219,18 @@ func TestServer(t *testing.T) {
 		m.truth(t, "mkdir -p /run/openrc/failed; ln -sf /etc/init.d/nginx /run/openrc/failed/broken")
 	}
 
-	// The first run may find the server still busy with its start. What changes on it is compared after the second.
-	m.read(t)
-	time.Sleep(3 * time.Second)
+	var (
+		root, ops *server.Server
+		text      string
+	)
 
-	m.truth(t, "touch /tmp/before; sleep 1.1")
+	m.leavesNothing(t, "as root and as an ordinary user", func() { root, ops, text = m.read(t) })
 
-	root, ops, text := m.read(t)
-	changed := m.truth(t, `find / -xdev -newer /tmp/before ! -path '/proc/*' ! -path '/sys/*' ! -path '/run/*' ! -path '/dev/*' 2> /dev/null |
-		grep -v -e '^/run$' -e '^/var/log/' -e '^/tmp$' -e '^/var/lib/systemd/' -e '^/var/lib/rpm/__db' -e 'rpmdb.sqlite-shm$' -e '^/var/lib/lastlog' || true`)
-	same(t, "changed files", changed, "")
+	page := filepath.Join(m.folder, "page.html")
+	shell(t, "sh", "-c", `"$@" > "$0"`, filepath.Join(m.folder, "text"), m.binary, "--ssh-config", filepath.Join(m.folder, "ssh"), "--no-save", "--html", page, "root", "ops")
 
-	if m.truth(t, "find /var/log -newer /tmp/before -name 'dnf*' -o -newer /tmp/before -name 'hawkey*' -o -newer /tmp/before -name 'apt*'") != "" {
-		t.Error("a package manager wrote a log")
-	}
-
-	if strings.Contains(text, "very-secret") {
-		t.Errorf("a secret is in the report: %s", regexp.MustCompile(`.*very-secret.*`).FindString(text))
+	if found, _ := exec.Command("grep", "-r", "-l", "very-secret", m.folder).Output(); len(found) > 0 || strings.Contains(text, "very-secret") {
+		t.Errorf("a secret is in the report or in what is stored: %s%s", found, regexp.MustCompile(`.*very-secret.*`).FindString(text))
 	}
 
 	for _, one := range []*server.Server{root, ops} {
@@ -246,6 +243,24 @@ func TestServer(t *testing.T) {
 			jobs(t, m, one, systemd)
 			backups(t, one, systemd)
 		})
+
+		if systemd {
+			says(t, one, "certificate of port 8443", "a connection would start the service behind it")
+			same(t, "the service that sleeps", m.truth(t, "systemctl is-active sleeper.socket sleeper.service || true"), "active\ninactive")
+		}
+	}
+
+	if t.Failed() {
+		return
+	}
+
+	t.Run("changes", func(t *testing.T) { changes(t, m) })
+	t.Run("silent port", func(t *testing.T) { silentPort(t, m) })
+	t.Run("lists of packages", func(t *testing.T) { gaps(t, m) })
+	t.Run("host key", func(t *testing.T) { hostKeys(t, m) })
+
+	if systemd {
+		t.Run("silent systemd", func(t *testing.T) { silentSystemd(t, m) })
 	}
 }
 
@@ -264,6 +279,13 @@ func system(t *testing.T, m machine, one *server.Server) {
 		t.Errorf("no end of support for %s %s", id, one.System.Version)
 	}
 
+	const closed = "/closed/disk"
+	if one.Login.Root {
+		same(t, "disk", slices.ContainsFunc(one.Disks, func(disk server.Disk) bool { return disk.Mount == closed }), true)
+	} else {
+		same(t, "a closed disk", slices.Contains(one.Unread, server.Unread{Topic: server.TopicDisk, What: "disk " + closed, Why: "it needs root"}), true)
+	}
+
 	disk := strings.Fields(m.truth(t, "df -Pk / | tail -n 1"))
 	at := slices.IndexFunc(one.Disks, func(disk server.Disk) bool { return disk.Mount == "/" })
 	if at < 0 {
@@ -280,10 +302,10 @@ func system(t *testing.T, m machine, one *server.Server) {
 	near(t, "memory", one.Memory.Total, total, 0)
 
 	available, _ := strconv.ParseUint(m.truth(t, `free -b | awk '/^Mem/ { print $7 }'`), 10, 64)
-	near(t, "available memory", one.Memory.Available, available, 500<<20)
+	near(t, "available memory", one.Memory.Available, available, total/4)
 
 	now, _ := strconv.ParseInt(m.truth(t, "date +%s"), 10, 64)
-	near(t, "clock", uint64(one.Clock.Server.Unix()), uint64(now), 60)
+	near(t, "clock", uint64(one.Clock.Server.Unix()+time.Now().Unix()), uint64(now+one.Clock.Here.Unix()), 60)
 }
 
 func updates(t *testing.T, m machine, one *server.Server) {
@@ -380,7 +402,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 		t.Errorf("users = %+v, want those with a shell", one.Users)
 	}
 
-	if !strings.HasPrefix(found["boss"].Admin, "group ") || found["root"].Admin != "root" || found["ops"].Admin != "" {
+	if !one.Login.Root && !strings.HasPrefix(found["boss"].Admin, "group ") || found["root"].Admin != "root" || found["ops"].Admin != "" {
 		t.Errorf("administrators are wrong in %+v", one.Users)
 	}
 
@@ -390,7 +412,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 	}
 
 	if !one.Login.Root {
-		if found["root"].Keys != nil || found["boss"].Password != "" || one.SSH != nil {
+		if found["root"].Keys != nil || found["carl"].Keys != nil || found["boss"].Password != "" || one.SSH != nil {
 			t.Errorf("an ordinary user knows too much: %+v, %+v", one.Users, one.SSH)
 		}
 
@@ -401,7 +423,24 @@ func users(t *testing.T, m machine, one *server.Server) {
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
 	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
 	same(t, "keys of nobody", found["boss"].Keys, []server.Key{})
-	same(t, "rules", []string{found["ruled"].Admin, found["grouped"].Admin}, []string{"sudo", "group keepers"})
+	same(t, "number of keys", len(found["carl"].Keys), 201)
+
+	for _, name := range []string{"boss", "ruled", "grouped", "carl", "dora", "erin", "numbered", "ops"} {
+		// sudo itself tells what a user may do.
+		list := m.truth(t, "sudo -n -l -U "+name+" || true")
+
+		want := ""
+		if regexp.MustCompile(`(?m)^\s+\((ALL|root)( : ALL)?\) (NOPASSWD: )?ALL$`).MatchString(list) {
+			want = "sudo"
+		} else if strings.Contains(list, "may run the following") {
+			want = "sudo for some commands"
+		}
+
+		same(t, "rights of "+name, found[name].Admin, want)
+
+		allowed := m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
+		same(t, "password of "+name+" over SSH", found[name].SSHPassword, allowed)
+	}
 
 	login := m.truth(t, `"$(command -v sshd)" -T | tr '[:upper:]' '[:lower:]' | awk '$1 == "permitrootlogin" { print $2 }'`)
 	same(t, "login of root", one.SSH.Root, login)
@@ -420,13 +459,39 @@ func certificates(t *testing.T, m machine, one *server.Server) {
 		files[name+".example"] = "/etc/lab/" + name + ".pem"
 	}
 
+	for i := range 210 {
+		name := fmt.Sprintf("many%d.example", i+1)
+		files[name] = "/etc/lab/many/" + strings.TrimSuffix(name, ".example") + ".pem"
+	}
+
+	files["zz-last.example"] = "/etc/lab/zz-last.example.pem"
+	files["own.example"] = "/home/ops/own.pem"
+
 	if one.Login.Root {
 		files["kept.example"] = "/etc/letsencrypt/live/kept.example/cert.pem"
 	}
 
+	why := map[string]string{}
+	for _, unread := range one.Unread {
+		why[unread.What] = unread.Why
+	}
+
+	same(t, "files that are none", []string{why["certificate /home/ops/pipe.pem"], why["certificate /home/ops/zero.pem"]},
+		[]string{"it is not a file", "it is not a file"})
+	same(t, "a link of a user", why["certificate /home/ops/theirs.pem"],
+		map[bool]string{true: "a user made it lead to a file of somebody else", false: "it needs root"}[one.Login.Root])
+
 	same(t, "number of certificates", len(found), len(files))
 
 	for name, file := range files {
+		if strings.HasPrefix(name, "many") {
+			if found[name] == nil {
+				t.Errorf("no certificate of %s", name)
+			}
+
+			continue
+		}
+
 		print := strings.ToLower(strings.ReplaceAll(m.truth(t, "openssl x509 -noout -fingerprint -sha256 -in "+file+" | sed 's/.*=//'"), ":", ""))
 		ends, err := time.Parse("Jan _2 15:04:05 2006 MST", m.truth(t, "openssl x509 -noout -enddate -in "+file+" | sed 's/.*=//'"))
 		if err != nil {
@@ -469,7 +534,7 @@ func jobs(t *testing.T, m machine, one *server.Server, systemd bool) {
 	}
 
 	cron := slices.ContainsFunc(one.Jobs, func(job server.Job) bool {
-		return job.Kind == "cron" && job.Name == "/usr/bin/true, logger" && job.When == "7 5 * * 1" && job.User == "root"
+		return job.Kind == "cron" && job.Name == "/usr/bin/true" && job.When == "7 5 * * 1" && job.User == "root"
 	})
 	same(t, "job of the system", cron, true)
 

@@ -12,14 +12,18 @@ import (
 const none = "none"
 
 func operatingSystem(section *section) *server.System {
-	names := lines(section.main())
-	release := settings(section.item("release"))
+	names := lines(section.main().text())
+
+	release := settings(section.find("release").text())
+	if len(release) == 0 {
+		release = settings(section.find("release of the vendor").text())
+	}
 
 	system := &server.System{
 		ID:        safe.Line(release["ID"]),
 		Version:   safe.Line(release["VERSION_ID"]),
 		Name:      safe.Line(release["PRETTY_NAME"]),
-		Container: safe.Line(firstLine(section.item("container"))),
+		Container: safe.Line(firstLine(section.find("container").text())),
 	}
 	if system.Container == none {
 		system.Container = ""
@@ -40,7 +44,7 @@ func operatingSystem(section *section) *server.System {
 		Version:    release["VERSION_ID"],
 		Name:       release["NAME"],
 		Ends:       release["SUPPORT_END"],
-		IsExtended: firstLine(section.item("extended")) == "yes",
+		IsExtended: firstLine(section.find("extended").text()) == "yes",
 	})
 	system.Rolling = term.Rolling
 	system.SupportEnds = term.Ends
@@ -49,7 +53,7 @@ func operatingSystem(section *section) *server.System {
 	system.SupportSold = term.Sold
 
 	// Debian writes the point release in a file of its own.
-	if point := firstLine(section.item("debian")); release["ID"] == "debian" && strings.HasPrefix(point, system.Version+".") {
+	if point := firstLine(section.find("debian").text()); release["ID"] == "debian" && strings.HasPrefix(point, system.Version+".") {
 		system.Version = safe.Line(point)
 		system.Name = strings.Replace(system.Name, release["VERSION_ID"], system.Version, 1)
 	}
