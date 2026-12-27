@@ -193,8 +193,8 @@ type grant struct {
 // permit is a command and the users that it can run as.
 type permit struct {
 	command, as string
-	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with a
-	// group that the user does not have.
+	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with another
+	// group.
 	asRoot, onlyRoot, grouped bool
 }
 
@@ -253,7 +253,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: rule.addsGroup(given.who)}
+	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0}
 
 	for i := range rule.What {
 		as.command = rule.What[i].Command
@@ -265,7 +265,7 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 
 		if rule.What[i].Negated {
 			given.take(&rule, as)
-		} else {
+		} else if !rule.givesNothing(given.who, given.ways.become) {
 			given.give(&rule, as)
 		}
 	}
@@ -317,16 +317,32 @@ func (c *commands) become() string {
 	return string(text)
 }
 
-// addsGroup reports whether the commands can run with a group that the user does not have. One of the own groups counts
-// for sudo as a part of the user, also in a rule that names no group.
-func (c *commands) addsGroup(who *person) bool {
-	if len(c.As) > 1 || len(c.As) == 1 && (c.As[0].User == nil || *c.As[0].User != "") {
-		return len(c.AsGroups) > 0
+// givesNothing reports whether the commands run only as the user who asks, with no group but the own ones. Versions of
+// sudo differ in when they allow that, and it makes no difference.
+func (c *commands) givesNothing(who *person, become string) bool {
+	if len(c.As) == 0 && len(c.AsGroups) == 0 {
+		return become == who.name
 	}
 
-	return slices.ContainsFunc(c.AsGroups, func(one member) bool {
-		return one.Negated || !slices.ContainsFunc(who.groups, func(name string) bool { return one.User != nil && *one.User == name || one.Group == name })
-	})
+	return !slices.ContainsFunc(c.As, func(one member) bool { return !who.self(&one) }) &&
+		!slices.ContainsFunc(c.AsGroups, func(one member) bool { return !who.has(&one) })
+}
+
+// self reports whether a member of a list of users to become is the one who asks. An empty name stands for that one.
+func (p *person) self(one *member) bool {
+	named := one.User != nil && (*one.User == "" || *one.User == p.name)
+
+	return !one.Negated && (named || one.ID != nil && isNumber(p.id, *one.ID))
+}
+
+// has reports whether a member of a list of groups is one of the own ones.
+func (p *person) has(one *member) bool {
+	name := one.Group
+	if one.User != nil {
+		name = *one.User
+	}
+
+	return !one.Negated && slices.Contains(p.groups, name)
 }
 
 // onlyRoot reports whether the commands run as nobody but root.
