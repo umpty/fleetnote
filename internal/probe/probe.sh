@@ -429,10 +429,18 @@ if [ -d /etc/cron.d ] && { [ ! -r /etc/cron.d ] || [ ! -x /etc/cron.d ]; }; then
 fi
 if [ -e /etc/anacrontab ]; then file anacron /etc/anacrontab 1048576; fi
 closed=
-for folder in /var/spool/cron/crontabs /var/spool/cron /etc/crontabs; do
+# The table of a user who is not root can be closed to that user as well, and then only crontab shows it.
+mine=
+if [ "$root" -ne 0 ] && has crontab; then
+  mine=$(id -un)
+  ask own 5 1048576 sh -c 'exec crontab -l 2>&1'
+fi
+for folder in /var/spool/cron/crontabs /var/spool/cron/tabs /var/spool/cron /etc/crontabs; do
   [ -d "$folder" ] && [ ! -L "$folder" ] || continue
   if [ -r "$folder" ] && [ -x "$folder" ]; then
     for table in "$folder"/*; do
+      # busybox leaves a note for its cron there.
+      case "${table##*/}" in cron.update | "$mine") continue ;; esac
       if [ -e "$table" ] && [ ! -d "$table" ]; then file "user ${table##*/}" "$table" 1048576; fi
     done
   else
@@ -442,7 +450,6 @@ done
 if [ -n "$closed" ]; then
   item crontabs
   ended 44
-  if has crontab; then ask own 5 1048576 sh -c 'exec crontab -l 2>&1'; fi
 fi
 for folder in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/periodic/15min /etc/periodic/hourly /etc/periodic/daily /etc/periodic/weekly /etc/periodic/monthly; do
   [ -d "$folder" ] || continue

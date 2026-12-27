@@ -563,6 +563,20 @@ func jobs(t *testing.T, m machine, one *server.Server, systemd bool) {
 	})
 	same(t, "job of the system", cron, true)
 
+	mine := func(name, user string) bool {
+		return slices.ContainsFunc(one.Jobs, func(job server.Job) bool { return job.Name == name && job.User == user })
+	}
+	if m.truth(t, "command -v crontab || true") != "" {
+		same(t, "job of root", mine("fetch", "root"), one.Login.Root)
+
+		// On Alpine crontab shows a user nothing without another package.
+		if m.truth(t, "su ops -s /bin/sh -c 'crontab -l' > /dev/null 2>&1 && echo yes || true") == "yes" || one.Login.Root {
+			same(t, "job of a user", mine("a command", "ops"), true)
+		} else {
+			says(t, one, "crontab of ops", "it gave an error")
+		}
+	}
+
 	if !systemd {
 		same(t, "failed", one.FailedUnits, []server.Unit{{Name: "broken"}})
 
