@@ -480,12 +480,12 @@ func users(t *testing.T, m machine, one *server.Server) {
 		same(t, "rights of "+name, strings.Join(found[name].Admin, ", "), want)
 
 		// Without PAM this mark in front of a password keeps out everybody.
-		barred := m.truth(t, `"$(command -v sshd)" -T | grep -c -i "^usepam yes" || true`) == "0" && strings.HasPrefix(m.truth(t, "getent shadow "+name+" | cut -d: -f2"), "!")
-		allowed := !barred && m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
+		barred := m.truth(t, `"$(command -v sshd)" -T -C user=root,host=x,addr=192.0.2.9,laddr=192.0.2.2,lport=22 | grep -c -i "^usepam yes" || true`) == "0" && strings.HasPrefix(m.truth(t, "getent shadow "+name+" | cut -d: -f2"), "!")
+		allowed := !barred && m.truth(t, `"$(command -v sshd)" -T -C user=`+name+`,host=x,addr=192.0.2.9,laddr=192.0.2.2,lport=22 | tr '[:upper:]' '[:lower:]' | grep -c -E '^(password|kbdinteractive|challengeresponse)authentication yes' || true`) != "0"
 		same(t, "password of "+name+" over SSH", found[name].SSHPassword, allowed)
 	}
 
-	login := m.truth(t, `"$(command -v sshd)" -T | tr '[:upper:]' '[:lower:]' | awk '$1 == "permitrootlogin" { print $2 }'`)
+	login := m.truth(t, `"$(command -v sshd)" -T -C user=root,host=x,addr=192.0.2.9,laddr=192.0.2.2,lport=22 | tr '[:upper:]' '[:lower:]' | awk '$1 == "permitrootlogin" { print $2 }'`)
 	same(t, "login of root", one.SSH.Root, login)
 }
 

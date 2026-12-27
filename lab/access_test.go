@@ -207,7 +207,7 @@ func TestAccess(t *testing.T) {
 
 	address := m.truth(t, "ip -o -4 addr show up scope global | awk '{ sub(/\\/.*/, \"\", $4); print $4; exit }'")
 	id := m.truth(t, "id -u iris")
-	penalties := m.truth(t, `if "$(command -v sshd)" -T | grep -qi persourcepenalties; then echo 'PerSourcePenalties no'; fi`)
+	penalties := m.truth(t, `if "$(command -v sshd)" -T -C user=root,host=x,addr=192.0.2.9,laddr=192.0.2.2,lport=22 | grep -qi persourcepenalties; then echo 'PerSourcePenalties no'; fi`)
 
 	compared, doubted := 0, 0
 
