@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,15 @@ type member struct {
 	BecomeAlias  string `json:"runasalias"`
 	HostAlias    string `json:"hostalias"`
 	CommandAlias string `json:"cmndalias"`
+	// With one of these a command counts only for a program with this content.
+	Digest224 json.RawMessage `json:"sha224"`
+	Digest256 json.RawMessage `json:"sha256"`
+	Digest384 json.RawMessage `json:"sha384"`
+	Digest512 json.RawMessage `json:"sha512"`
+}
+
+func (m *member) isDigest() bool {
+	return m.Digest224 != nil || m.Digest256 != nil || m.Digest384 != nil || m.Digest512 != nil
 }
 
 // person is an account with all its groups.
@@ -196,6 +206,8 @@ type permit struct {
 	// asRoot says that it can run as root, onlyRoot that it runs as nobody else, and grouped that it can run with another
 	// group.
 	asRoot, onlyRoot, grouped bool
+	// free says that it asks for no password.
+	free bool
 }
 
 // grant follows all rules in their order, because a later one can take back what an earlier one gave.
@@ -238,7 +250,13 @@ type commands struct {
 
 func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 	var rule commands
-	if json.Unmarshal(raw, &rule) != nil || !rule.holds(l.now) {
+	if json.Unmarshal(raw, &rule) != nil {
+		given.doubts = append(given.doubts, "a rule makes no sense")
+
+		return
+	}
+
+	if !rule.holds(l.now) {
 		return
 	}
 
@@ -248,25 +266,24 @@ func (l *ruleList) follow(given *grant, raw json.RawMessage) {
 
 	given.rules = append(given.rules, rule.text(raw))
 
+	given.doubts = append(given.doubts, rule.strange()...)
+
 	asRoot := l.asRoot(&rule, given.ways.become)
 	if asRoot == unclear {
 		given.doubts = append(given.doubts, "whether a rule is for root is not known")
 	}
 
-	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0}
+	as := permit{asRoot: asRoot == certainly, as: rule.become(), onlyRoot: rule.onlyRoot(given.ways.become), grouped: len(rule.AsGroups) > 0, free: rule.free(given.ways.free)}
 
 	for i := range rule.What {
-		as.command = rule.What[i].Command
+		as.command = rule.What[i].name()
 
-		// Anything else is a name for other commands that was never defined.
-		if as.command != everybody && !strings.Contains(as.command, "/") {
-			continue
-		}
-
-		if rule.What[i].Negated {
+		switch {
+		case !rule.What[i].isKnown():
+		case rule.What[i].Negated:
 			given.take(&rule, as)
-		} else if !rule.givesNothing(given.who, given.ways.become) {
-			given.give(&rule, as)
+		case as.command != listing && !rule.givesNothing(given.who, given.ways.become):
+			given.give(as)
 		}
 	}
 }
@@ -284,12 +301,11 @@ func (c *commands) text(raw json.RawMessage) string {
 	return plain.String() + string(text)
 }
 
-func (g *grant) give(rule *commands, one permit) {
+func (g *grant) give(one permit) {
 	g.allowed = append(g.allowed, one)
 
 	if one.command == everybody && one.asRoot {
-		g.everything = true
-		g.free = rule.free(g.ways.free)
+		g.everything, g.free = true, one.free
 	}
 }
 
@@ -298,13 +314,27 @@ func (g *grant) take(rule *commands, back permit) {
 	all := back.command == everybody
 	g.everything = g.everything && (!all || !back.asRoot)
 
-	covers := func(earlier permit) bool {
-		return everyone(rule.As) && (!earlier.grouped || everyone(rule.AsGroups)) || back.as == earlier.as || back.asRoot && earlier.onlyRoot
+	left := g.allowed[:0]
+
+	for _, earlier := range g.allowed {
+		if all || back.command == earlier.command {
+			if rule.covers(&back, &earlier) {
+				continue
+			}
+
+			// What is left of a command can still run as others.
+			earlier.asRoot = earlier.asRoot && !back.asRoot
+		}
+
+		left = append(left, earlier)
 	}
 
-	g.allowed = slices.DeleteFunc(g.allowed, func(earlier permit) bool {
-		return (all || back.command == earlier.command) && covers(earlier)
-	})
+	g.allowed = left
+}
+
+// covers reports whether a rule that forbids a command leaves nothing of an earlier one that allowed it.
+func (c *commands) covers(back, earlier *permit) bool {
+	return everyone(c.As) && (!earlier.grouped || everyone(c.AsGroups)) || back.as == earlier.as || back.asRoot && earlier.onlyRoot
 }
 
 // become returns the users and groups that the commands run as, in a form that can be compared.
@@ -394,7 +424,7 @@ func (c *commands) holds(now time.Time) bool {
 // free reports whether the rule asks for no password. What it says itself goes before the settings.
 func (c *commands) free(otherwise bool) bool {
 	for _, option := range c.Options {
-		if value, known := option["authenticate"]; known {
+		if value, known := option[authenticate]; known {
 			otherwise = string(value) == "false"
 		}
 	}
@@ -402,49 +432,129 @@ func (c *commands) free(otherwise bool) bool {
 	return otherwise
 }
 
-// admin returns what makes an account an administrator, and a digest of the rules for sudo that hold for it. Without
-// a digest the rules are not known.
-func (l *ruleList) admin(one *person, given *grant, digest func(string) string) (admin, rules string) {
+// editor is the command that opens files in an editor. Without a path behind it the rule is for every file.
+const editor = "sudoedit"
+
+// listing is the word for the question what is allowed.
+const listing = "list"
+
+// isKnown reports whether a command is one of the forms that sudo has: all of them, a path, a pattern, or a name that
+// sudo gives a meaning. What is left is a name for other commands that was never defined, or something new.
+func (m *member) isKnown() bool {
+	word, _, _ := strings.Cut(m.Command, " ")
+
+	return word == everybody || word == editor || word == listing || strings.HasPrefix(word, "/") || strings.HasPrefix(word, "^")
+}
+
+func (m *member) name() string {
+	// Every command, but only when it has this content.
+	if m.Command == everybody && m.isDigest() {
+		return "ALL with a digest"
+	}
+
+	return m.Command
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,39}$`)
+
+// strange names every word of a rule that this program does not understand.
+func (c *commands) strange() []string {
+	understood := []string{
+		authenticate, "setenv", "noexec", "notbefore", "notafter", "intercept", "sudoedit_follow", "runcwd", "runchroot", "command_timeout",
+		"log_input", "log_output", "log_stdin", "log_stdout", "log_stderr", "log_ttyin", "log_ttyout", "log_passwd", "send_mail", "role", "type",
+		"apparmor_profile", "privs", "limitprivs",
+	}
+
+	var found []string
+
+	add := func(word string) {
+		if plainWord.MatchString(word) {
+			found = append(found, "the word "+word+" in a rule is not understood")
+		} else {
+			found = append(found, "a word in a rule is not understood")
+		}
+	}
+
+	for i := range c.What {
+		if one := &c.What[i]; !one.isKnown() {
+			add(one.Command)
+		} else if strings.HasPrefix(one.Command, "^") {
+			found = append(found, "a pattern in a rule can be for every command")
+		}
+	}
+
+	for _, option := range c.Options {
+		for name := range option {
+			if !slices.Contains(understood, name) {
+				add(name)
+			}
+		}
+	}
+
+	return found
+}
+
+// admin returns every way of an account to root, and a digest of the rules for sudo that hold for it. Without a digest
+// the rules are not known.
+func (l *ruleList) admin(one *person, given *grant, digest func(string) string) (admin []string, rules string) {
 	if l.known && one.account != nil && digest != nil {
 		rules = digest(strings.Join(given.rules, "\n") + "\n" + given.ways.password)
 	}
 
-	switch {
-	case one.id == "0":
-		return rootUser, rules
-	case given.everything:
-		return given.everythingAs(one.name), rules
-	case len(given.allowed) > 0:
-		return "sudo for some commands", rules
-	default:
-		return l.powerful(one.groups), rules
-	}
-}
-
-// everythingAs names sudo, and the one whose password it asks for when that is another one.
-func (g *grant) everythingAs(name string) string {
-	if g.free || g.ways.password == "" || g.ways.password == name {
-		return "sudo"
+	if one.id == "0" {
+		return []string{rootUser}, rules
 	}
 
-	return "sudo with the password of " + safe.Line(g.ways.password)
+	return append(given.rights(), l.powerful(one.groups)...), rules
 }
 
-// powerful returns the first group that makes its members administrators without a rule. Some usually have a rule, and
+// rights names what the rules for sudo give. Everything has the rest in it.
+func (g *grant) rights() []string {
+	found := []string{}
+
+	if g.everything {
+		return append(found, g.asked("sudo", g.free))
+	}
+
+	isEditor := func(one permit) bool { return one.command == editor && one.asRoot }
+
+	if at := slices.IndexFunc(g.allowed, isEditor); at >= 0 {
+		found = append(found, g.asked("sudo to edit every file", g.allowed[at].free))
+	}
+
+	if slices.ContainsFunc(g.allowed, func(one permit) bool { return !isEditor(one) }) {
+		found = append(found, "sudo for some commands")
+	}
+
+	return found
+}
+
+// asked adds the one whose password sudo asks for, when that is somebody else.
+func (g *grant) asked(way string, isFree bool) string {
+	if !isFree && g.ways.password != "" && g.ways.password != g.who.name {
+		way += " with the password of " + safe.Line(g.ways.password)
+	}
+
+	return way
+}
+
+// powerful returns the groups that make their members administrators without a rule. Some usually have a rule, and
 // count when the rules are not known.
-func (l *ruleList) powerful(groups []string) string {
-	all := []string{"docker", "lxd", "incus-admin", "disk"}
+func (l *ruleList) powerful(groups []string) []string {
+	all := []string{"docker", "lxd", "incus-admin", "disk", "libvirt", "microk8s", "kmem"}
 	if !l.known {
 		all = append(all, "sudo", "wheel", "admin")
 	}
 
+	var found []string
+
 	for _, group := range groups {
-		if slices.Contains(all, group) {
-			return "group " + safe.Line(group)
+		if way := "group " + safe.Line(group); slices.Contains(all, group) && !slices.Contains(found, way) {
+			found = append(found, way)
 		}
 	}
 
-	return ""
+	return found
 }
 
 // fold compares a name with a pattern of the shell, where the case of letters means nothing.

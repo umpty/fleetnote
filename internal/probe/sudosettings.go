@@ -187,8 +187,8 @@ func (l *ruleList) ways(one *person) ways {
 		}
 	}
 
-	authenticate, known := set.flags["authenticate"]
-	found.free = known && !authenticate
+	asks, known := set.flags[authenticate]
+	found.free = known && !asks
 	found.become = set.names[runasDefault]
 	found.password = set.password()
 
@@ -200,6 +200,7 @@ func (l *ruleList) ways(one *person) ways {
 }
 
 const (
+	authenticate = "authenticate"
 	runasDefault = "runas_default"
 	exemptGroup  = "exempt_group"
 )
@@ -228,7 +229,7 @@ func (s *choices) follow(each *defaults) {
 	for _, option := range each.Options {
 		for name, value := range option {
 			switch text := ""; name {
-			case "rootpw", "runaspw", "targetpw", "authenticate":
+			case "rootpw", "runaspw", "targetpw", authenticate:
 				s.flags[name] = string(value) == "true"
 			case runasDefault, exemptGroup:
 				if json.Unmarshal(value, &text) == nil {
@@ -240,7 +241,7 @@ func (s *choices) follow(each *defaults) {
 }
 
 func (d *defaults) matters() bool {
-	names := []string{"rootpw", "runaspw", "targetpw", "authenticate", runasDefault, exemptGroup}
+	names := []string{"rootpw", "runaspw", "targetpw", authenticate, runasDefault, exemptGroup}
 
 	return slices.ContainsFunc(d.Options, func(option map[string]json.RawMessage) bool {
 		return slices.ContainsFunc(names, func(name string) bool { return option[name] != nil })

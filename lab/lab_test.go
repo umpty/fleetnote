@@ -431,7 +431,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 		t.Errorf("users = %+v, want those with a shell", one.Users)
 	}
 
-	if !one.Login.Root && !strings.HasPrefix(found["boss"].Admin, "group ") || found["root"].Admin != "root" || !one.Login.Root && found["ops"].Admin != "" {
+	if !one.Login.Root && !strings.HasPrefix(strings.Join(found["boss"].Admin, ", "), "group ") || !slices.Equal(found["root"].Admin, []string{"root"}) || !one.Login.Root && len(found["ops"].Admin) > 0 {
 		t.Errorf("administrators are wrong in %+v", one.Users)
 	}
 
@@ -452,6 +452,8 @@ func users(t *testing.T, m machine, one *server.Server) {
 	same(t, "expired", []bool{found["gone"].Expired, found["ops"].Expired}, []bool{true, false})
 	filed := func(why string) bool { return strings.HasPrefix(why, "keys of filed: ") }
 	same(t, "keys where .ssh is a file", []int{len(found["filed"].Keys), len(slices.DeleteFunc(whys(one), func(why string) bool { return !filed(why) }))}, []int{0, 0})
+	same(t, "keys in a path with a space", found["spaced"].Keys, nil)
+	says(t, one, "keys of spaced", "the path of their file has a space")
 	same(t, "keys behind a pipe", found["grouped"].Keys, nil)
 
 	if keys := found["boss"].Keys; len(keys) > 0 || keys == nil && !slices.ContainsFunc(one.Unread, func(unread server.Unread) bool { return strings.HasPrefix(unread.What, "keys ") }) {
@@ -475,7 +477,7 @@ func users(t *testing.T, m machine, one *server.Server) {
 			want = "sudo for some commands"
 		}
 
-		same(t, "rights of "+name, found[name].Admin, want)
+		same(t, "rights of "+name, strings.Join(found[name].Admin, ", "), want)
 
 		// Without PAM this mark in front of a password keeps out everybody.
 		barred := m.truth(t, `"$(command -v sshd)" -T | grep -c -i "^usepam yes" || true`) == "0" && strings.HasPrefix(m.truth(t, "getent shadow "+name+" | cut -d: -f2"), "!")

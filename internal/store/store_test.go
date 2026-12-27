@@ -94,8 +94,8 @@ func TestRefusesWhatItDoesNotKnow(t *testing.T) {
 
 	for _, test := range []struct{ name, text, message string }{
 		{"another version", `{"format":1,"server":{}}`, "stored by another version"},
-		{"half a file", `{"format":2,"server":`, "read the last answer"},
-		{"another secret", `{"format":2,"server":{}}`, "stored with another secret"},
+		{"half a file", `{"format":3,"server":`, "read the last answer"},
+		{"another secret", `{"format":3,"server":{}}`, "stored with another secret"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

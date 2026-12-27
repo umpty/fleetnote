@@ -59,7 +59,7 @@ chown -R carl ~carl
 chmod 700 ~carl
 
 lines='PasswordAuthentication no\nChallengeResponseAuthentication no'
-match='Match User carl\n  PasswordAuthentication yes'
+match='Match User carl\n  PasswordAuthentication yes\nMatch User spaced\n  AuthorizedKeysFile "/etc/ssh/my keys/%%u"\nMatch LocalPort 7\n  PasswordAuthentication yes'
 settings=/etc/ssh/sshd_config
 if [ ! -e "$settings" ] || grep -qi '^include.*sshd_config.d' "$settings"; then
   mkdir -p /etc/ssh/sshd_config.d
@@ -75,6 +75,9 @@ awk 'NR == 1' ~carl/.ssh/authorized_keys > /closed/home/.ssh/authorized_keys
 chmod 700 /closed
 
 useradd -m -s /bin/sh filed
+useradd -m -s /bin/sh spaced
+mkdir -p '/etc/ssh/my keys'
+awk 'NR == 1' ~carl/.ssh/authorized_keys > '/etc/ssh/my keys/spaced'
 echo text > ~filed/.ssh
 
 mkdir -p ~grouped/.ssh

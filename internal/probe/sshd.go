@@ -3,6 +3,7 @@ package probe
 import (
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,6 +22,9 @@ type logins struct {
 	signers map[string]bool
 	// doubts are the names of users by the reason why something about them is not known.
 	doubts map[string][]string
+	// spaced are paths of keys that have a space in them, which the answer of sshd does not mark.
+	spaced []string
+	split  []string
 	// refusesEmpty says that PAM takes no empty password.
 	refusesEmpty bool
 }
@@ -35,7 +39,7 @@ func (r *reader) sshd(section *section, people []person, users []server.User) {
 	r.settingsForSome(section)
 	r.otherLogins(section)
 
-	seen := &logins{signers: map[string]bool{}, doubts: map[string][]string{}}
+	seen := &logins{signers: map[string]bool{}, doubts: map[string][]string{}, spaced: spacedKeys(section)}
 	if pam := section.find("pam"); pam != nil {
 		seen.refusesEmpty = !slices.Contains(lines(pam.text()), "nullok")
 		r.modules(options(section.find("sshd").text()), pam)
@@ -43,6 +47,10 @@ func (r *reader) sshd(section *section, people []person, users []server.User) {
 
 	for i := range users {
 		r.sshdFor(section, seen, &people[i], &users[i])
+	}
+
+	if len(seen.split) > 0 {
+		r.unread("keys of "+some(seen.split), "the path of their file has a space")
 	}
 
 	for _, why := range slices.Sorted(maps.Keys(seen.doubts)) {
@@ -125,6 +133,38 @@ func (r *reader) sshdSilent(seen *logins, one *person, user *server.User) {
 	if r.server.SSH != nil {
 		seen.doubt("sshd did not tell", one.name)
 	}
+}
+
+var (
+	keysFile   = regexp.MustCompile(`(?i)^\s*authorizedkeysfile[\s=]+(.*)$`)
+	quotedWord = regexp.MustCompile(`(?:[^\s"'\\]|\\.|"[^"]*"|'[^']*')+`)
+)
+
+// spacedKeys returns the paths of files with keys that have a space in them. sshd names them without the quotes, so
+// that nobody can tell from its answer where one path ends.
+func spacedKeys(section *section) []string {
+	var found []string
+
+	for _, item := range section.items[1:] {
+		if !strings.HasPrefix(item.name, "sshd settings ") {
+			continue
+		}
+
+		for _, line := range lines(item.text()) {
+			setting := keysFile.FindStringSubmatch(line)
+			if setting == nil {
+				continue
+			}
+
+			for _, word := range quotedWord.FindAllString(setting[1], -1) {
+				if file := strings.NewReplacer(`"`, "", "'", "", `\ `, " ").Replace(word); strings.ContainsAny(file, " \t") {
+					found = append(found, file)
+				}
+			}
+		}
+	}
+
+	return found
 }
 
 // barred reports whether the password has the mark that also keeps out keys when PAM is not used.
@@ -292,7 +332,8 @@ func (s sshSettings) shutsGroup(one *person) bool {
 func (s sshSettings) listed(list string, one *person) answer3 {
 	found := no
 
-	for pattern := range strings.FieldsSeq(strings.Join(s[list], " ")) {
+	// Each name stands on a line of its own, also one with a space in it.
+	for _, pattern := range s[list] {
 		name, place, _ := strings.Cut(pattern, "@")
 
 		switch fits, err := path.Match(name, one.name); {
@@ -307,7 +348,7 @@ func (s sshSettings) listed(list string, one *person) answer3 {
 }
 
 func (s sshSettings) grouped(list string, one *person) bool {
-	for pattern := range strings.FieldsSeq(strings.Join(s[list], " ")) {
+	for _, pattern := range s[list] {
 		if slices.ContainsFunc(one.groups, func(name string) bool {
 			fits, err := path.Match(pattern, name)
 
@@ -391,6 +432,11 @@ func (r *reader) otherLogins(section *section) {
 
 // otherKeys names the keys that the files of a user do not tell about.
 func (r *reader) otherKeys(values sshSettings, seen *logins, user *server.User, name string) {
+	if slices.ContainsFunc(seen.spaced, func(file string) bool { return strings.Contains(values.first("authorizedkeysfile"), file) }) {
+		user.Keys = nil
+		seen.split = append(seen.split, safe.Line(name))
+	}
+
 	if program, _ := cutWord(values.first("authorizedkeyscommand")); program != "" && program != none {
 		seen.doubt(keysFrom+safe.Line(program), name)
 

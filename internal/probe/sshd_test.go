@@ -45,6 +45,7 @@ func TestKnowsHowSSHLetsAUserIn(t *testing.T) {
 		{"not on the list", isSet, usualSSH + "allowusers dora\n", noWay, ""},
 		{"kept out", isSet, usualSSH + "denyusers ca?l\n", noWay, ""},
 		{"a group", isSet, usualSSH + "allowgroups su*\n", bothWays, ""},
+		{"a group with a space", isSet, usualSSH + "allowgroups domain sudo\n", noWay, ""},
 		{"no group", isSet, usualSSH + "allowgroups staff\n", noWay, ""},
 		{"a group kept out", isSet, usualSSH + "denygroups sudo\n", noWay, ""},
 		{"from everywhere", isSet, usualSSH + "allowusers carl@*\n", bothWays, ""},
@@ -75,6 +76,35 @@ func TestKnowsHowSSHLetsAUserIn(t *testing.T) {
 				expectUnread(t, got, test.unread)
 			}
 		})
+	}
+}
+
+// sshd puts a space between the paths of keys, and says nothing about one inside a path.
+func TestNamesKeysInAPathWithASpace(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		setting, answer string
+		known           bool
+	}{
+		{`AuthorizedKeysFile "/etc/ssh/my keys/%u"`, "/etc/ssh/my keys/%u", false},
+		{`  authorizedkeysfile=.ssh/a '/etc/my keys'`, ".ssh/a /etc/my keys", false},
+		{`AuthorizedKeysFile /etc/my\ keys`, "/etc/my keys", false},
+		{`AuthorizedKeysFile "/etc/ssh/keys/%u"`, "/etc/ssh/keys/%u", true},
+		{`#AuthorizedKeysFile "/etc/ssh/my keys/%u"`, ".ssh/authorized_keys", true},
+	} {
+		got := read(t, rootHead+clock+people+"\n@> passwords\nroot:set:\n"+settingsOfSSH+"\n@> sshd settings /etc/ssh/sshd_config\n"+test.setting+"\n\n@. 0 0\n"+
+			"\n@> sshd carl\n"+usualSSH+"authorizedkeysfile "+test.answer+"\n"+closedToPasswords("root", "dora", "eve", "fred")+"\n@> keys carl\n@. 46\n"+tail)
+
+		if known := got.Users[1].Keys != nil; known != test.known {
+			t.Errorf("%s: keys = %#v", test.setting, got.Users[1].Keys)
+		}
+
+		if test.known {
+			expectUnread(t, got)
+		} else {
+			expectUnread(t, got, "keys of carl: the path of their file has a space")
+		}
 	}
 }
 

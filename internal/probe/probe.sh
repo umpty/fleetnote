@@ -711,7 +711,17 @@ if [ "$root" -eq 0 ]; then
   if has sshd; then
     # It starts itself again, and needs its full path for that.
     server=$(command -v sshd)
-    ask sshd 5 65536 "$server" -T
+    # Settings can depend on the address and the port that a login comes to. These are the ones of this login.
+    # shellcheck disable=SC2086
+    set -- $SSH_CONNECTION
+    case "${3:-}" in "" | *[!0-9A-Fa-f.:]*) here=laddr=192.0.2.2 ;; *) here=laddr=$3 ;; esac
+    case "${4:-}" in "" | *[!0-9]*) here=$here,lport=22 ;; *) here=$here,lport=$4 ;; esac
+    keep 5 "$server" -T
+    [ "$code" -eq 0 ] || keep 5 "$server" -T -C "$here"
+    [ "$code" -eq 0 ] || keep 5 "$server" -T -C "user=root,host=client.invalid,addr=192.0.2.1,$here"
+    item sshd
+    printf '%s\n' "$kept"
+    ended "$code"
     pending=/etc/ssh/sshd_config
     [ -e "$pending" ] || pending=/usr/etc/ssh/sshd_config
     seen='|'
@@ -844,7 +854,7 @@ printf '%s\n' "$users" | while IFS=: read -r name _ id _ _ home shell; do
   if [ "$root" -ne 0 ] || ! has sshd; then
     :
   elif left "$until"; then
-    keep 5 "$server" -T -C "user=$name,host=client.invalid,addr=192.0.2.1"
+    keep 5 "$server" -T -C "user=$name,host=client.invalid,addr=192.0.2.1,$here"
     item "sshd $name"
     printf '%s\n' "$kept"
     ended "$code"

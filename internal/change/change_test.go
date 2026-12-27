@@ -1,6 +1,7 @@
 package change_test
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func base() *server.Server {
 			{Port: 40000, Protocol: tcp, Addresses: []string{home}},
 		},
 		Users: []server.User{
-			{Name: ops, Admin: "sudo", Password: "set", Keys: []server.Key{{Fingerprint: digits, Comment: "a"}}},
+			{Name: ops, Admin: []string{"sudo"}, Password: "set", Keys: []server.Key{{Fingerprint: digits, Comment: "a"}}},
 			{Name: "left"},
 			{Name: "hidden", Keys: nil},
 		},
@@ -118,8 +119,8 @@ func TestFindsWhatChanged(t *testing.T) {
 	}
 	after.Users = []server.User{
 		{Name: ops, Password: "locked", Expired: true, Keys: []server.Key{{Fingerprint: "SHA256:2"}}},
-		{Name: "came", Admin: "sudo for some commands"},
-		{Name: "hidden", Admin: "root", Keys: []server.Key{}},
+		{Name: "came", Admin: []string{"sudo for some commands"}},
+		{Name: "hidden", Admin: []string{"root"}, Keys: []server.Key{}},
 	}
 	after.SSH = &server.SSH{Root: "yes", Passwords: true}
 
@@ -151,7 +152,7 @@ func TestFindsWhatChanged(t *testing.T) {
 		"ports: 40000/tcp listens on 0.0.0.0 instead of 127.0.0.1",
 		"ports: 51820/udp was opened",
 		"ports: 25/tcp was closed",
-		"users: ops is no longer an administrator",
+		"users: ops is no longer an administrator by sudo",
 		"users: the password of ops is locked instead of set",
 		"users: the account of ops is expired",
 		"users: ops has a new key SHA256:2",
@@ -236,7 +237,7 @@ func TestDoesNotCallSomethingGoneThatCouldNotBeRead(t *testing.T) {
 
 func user(admin, rules string, allowed bool, keys ...server.Key) *server.Server {
 	one := base()
-	one.Users = []server.User{{Name: ops, Admin: admin, Rules: rules, SSHPassword: &allowed, Keys: keys}}
+	one.Users = []server.User{{Name: ops, Admin: slices.DeleteFunc(strings.Split(admin, ", "), func(way string) bool { return way == "" }), Rules: rules, SSHPassword: &allowed, Keys: keys}}
 
 	return one
 }
@@ -250,7 +251,9 @@ func TestNoticesAChangeBehindTheSameName(t *testing.T) {
 	limited, other := server.Key{Fingerprint: digits, Limited: true, Digest: "a"}, server.Key{Fingerprint: digits, Limited: true, Digest: "b"}
 	free := server.Key{Fingerprint: digits}
 
-	expect(t, user(some, "a", false), user("sudo", "b", false), "users: ops is an administrator by sudo")
+	expect(t, user(some, "a", false), user("sudo", "b", false), "users: ops is an administrator by sudo", "users: ops may no longer use sudo for some commands")
+	expect(t, user(some, "a", false), user(some+", group docker", "a", false), "users: ops is an administrator by group docker")
+	expect(t, user(some+", group docker", "a", false), user(some, "a", false), "users: ops is no longer an administrator by group docker")
 	expect(t, user(some, "a", false), user(some, "b", false), "users: ops has other rules for sudo")
 	expect(t, user("group wheel", "", false), user("sudo", "b", false), "users: ops is an administrator by sudo, or it was not read the last time")
 	expect(t, user("sudo", "b", false), user("group wheel", "", false))

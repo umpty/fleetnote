@@ -77,7 +77,7 @@ func full(t *testing.T, name string) *server.Server {
 		Memory:      &server.Memory{Total: 8 << 30, Available: 2 << 30},
 		Containers:  []server.Container{{Name: name, State: "running", Image: name, Health: name, Built: before(words.Day)}, {Name: name, State: name}},
 		Ports:       []server.Port{{Port: 22, Protocol: "tcp", Program: name, User: name, Addresses: []string{name}, Open: true}, {Port: 53}},
-		Users:       []server.User{{Name: name, Shell: name, Admin: name, Keys: []server.Key{{Kind: name, Fingerprint: name, Comment: name}}}},
+		Users:       []server.User{{Name: name, Shell: name, Admin: []string{name}, Keys: []server.Key{{Kind: name, Fingerprint: name, Comment: name}}}},
 		Backups:     []server.Backup{{Name: name, Last: before(5 * time.Hour)}, {Name: "b", Last: before(3 * words.Day)}},
 		Unread:      []server.Unread{{What: name, Why: name}},
 		Findings:    []server.Finding{{Level: server.Notice, Topic: server.TopicDisk, Text: name}, {Level: server.Fault, Topic: server.TopicJobs, Text: name}},
