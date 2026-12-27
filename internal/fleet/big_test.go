@@ -17,6 +17,8 @@ import (
 const start = "@= login\n0\nroot\n@. 0 0\n@= system\nLinux\n6\n#1\nx86_64\nlab\n@. 0 0\n@= clock\n1798372805\n1798286400\n@. 0 0\n"
 
 // Large answers of a server may not hold up the others.
+//
+//nolint:paralleltest // it measures time
 func TestReadsLargeAnswersInTime(t *testing.T) {
 	if os.Getenv("LARGE") == "" {
 		t.Skip("LARGE is not set")

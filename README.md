@@ -62,8 +62,8 @@ web1  Alpine Linux v3.20, aarch64, docker container, as ops, without root
 These two are test machines. The first report about a server has no line about changes. Later ones tell what is new:
 
 ```
-  changed       8080/tcp was opened
-  changed       8080/tcp (local) was closed
+  changed       8080/tcp listens on 0.0.0.0 instead of 127.0.0.1
+  changed       job /usr/local/bin/sync, 5 4 * * *, root has other arguments
   changed       mallory may log in
   changed       mallory is an administrator by group sudo
   since         2026-12-27 01:25 UTC
@@ -96,27 +96,33 @@ Every Monday from cron, with a mail only when a server could not be read. cron h
 | Updates | The lists of packages that the server has. They are not refreshed, and the report says how old they are | |
 | Restart | The running kernel against the installed ones. On the Red Hat family also what was installed since the start | |
 | Certificates | Files named in the settings of nginx, Apache, HAProxy, Caddy, Postfix and Dovecot, the store of certbot, and what ports 443, 465, 636, 853, 993, 995 and 8443 show | Those in closed files only when a port shows them |
-| Jobs | Failed services and timers of systemd, failed services of OpenRC, crontabs, and the folders such as `cron.daily` | Not the crontabs of others |
-| Containers | Docker and Podman | Docker for members of its group, Podman its own |
+| Jobs | Failed services and timers of systemd, failed services of OpenRC, crontabs, anacron, and the folders such as `cron.daily` | Not the crontabs of others |
+| Containers | Docker when it runs, and the files of Podman | Docker for members of its group, Podman its own |
 | Ports | The kernel | Not the programs of others |
-| Users | Accounts with a login shell, their keys, groups and passwords | Not the keys and passwords of others |
+| Users | Accounts with a login shell in the files of the server, their keys, groups, passwords, rules for sudo, and whether SSH takes a password from them | Not the keys, passwords and rules of others |
 | Backup | Timers named after a backup program, and paths that you name | Not what is in closed folders |
 
-What could not be read is named, and never counted as none.
+What could not be read is named, and never counted as none. That goes for a part as well: a list of packages that is missing, a crontab that is closed, a port that gives no answer.
 
-Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, keys that lie elsewhere than in `.ssh`, firewalls, and file systems on the network.
+Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, firewalls, file systems on the network, containers that neither Docker nor Podman made, and the accounts of a directory such as LDAP. Keys elsewhere than in `.ssh`, rules for `doas` and netgroups are named and not read.
+
+The settings of nginx are tested with nginx running. Those of Apache, HAProxy, Caddy, Postfix and Dovecot are tested as files in the forms that their manuals show.
+
+Compared with the last time are the release and the kernel, restarts, updates, certificates, failed services, jobs with their arguments and scripts with their contents, disks, containers with their image, ports with their addresses and programs, and users with their keys, the limits of these, their rights and their ways in. What a timer starts, and the settings of a container, are not compared.
 
 Updates are read with apt, dnf, apk and pacman. Every other Linux is read without them. It is tested on Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Rocky Linux 9, CentOS Stream 10, Fedora 44, Amazon Linux 2023, Alpine 3.20 to 3.25, Arch and openSUSE Leap 16.
 
 ### What it does on a server
 
-It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror and never uses sudo. It leaves two traces: `rpm` and `podman` touch the lock files beside their databases when root asks them something. And the login is recorded like any other. The certificate check opens connections from the server to its own ports.
+It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and starts no service: Docker is left alone when it does not run, and so is a port that systemd holds for a service that sleeps. The lab compares every file, process and service of a server before and after a run.
 
-A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and a slow one does not hold up the others.
+Two things remain. The login is recorded like any other. And the certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. As root, `rpm` touches its lock files where its database is closed to others.
+
+A server cannot do anything here either. Control characters, invisible ones and markup in its answers are shown as text. It gets 1 minute and 16 MiB, and whatever it answers, the report about the others is made.
 
 ### What it never shows
 
-The arguments and variables of a job, because they often hold a password. Only the programs that a job starts are named. Hashes of passwords and private keys do not leave the server.
+The arguments and variables of a job, because they often hold a password. Only the first program of a job is named, and "a command" when it is not certain which word that is. To see that arguments changed, a keyed hash of them is stored, and the key stays on your machine. Hashes of passwords and private keys do not leave the server.
 
 ## Configuration
 

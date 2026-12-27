@@ -20,6 +20,10 @@ type ruleList struct {
 	host         string
 }
 
+type defaults struct {
+	Options []map[string]json.RawMessage `json:"Options"`
+}
+
 type spec struct {
 	Users    []member          `json:"User_List"`
 	Hosts    []member          `json:"Host_List"`
@@ -61,10 +65,8 @@ func (r *reader) sudoers(section *section) ruleList {
 	}
 
 	var document struct {
-		Specs    []spec `json:"User_Specs"`
-		Defaults []struct {
-			Options []map[string]any `json:"Options"`
-		} `json:"Defaults"`
+		Specs    []spec     `json:"User_Specs"`
+		Defaults []defaults `json:"Defaults"`
 	}
 
 	if err := json.Unmarshal([]byte(item.body), &document); err != nil {
@@ -77,13 +79,16 @@ func (r *reader) sudoers(section *section) ruleList {
 
 	list := ruleList{known: true, specs: document.Specs, host: r.hostName()}
 
-	for _, defaults := range document.Defaults {
-		for _, option := range defaults.Options {
-			list.rootPassword = list.rootPassword || option["targetpw"] == true || option["rootpw"] == true
-		}
+	for _, one := range document.Defaults {
+		list.rootPassword = list.rootPassword || slices.ContainsFunc(one.Options, asksForRoot)
 	}
 
 	return list
+}
+
+// asksForRoot reports whether a setting makes sudo ask for the password of root instead of that of the user.
+func asksForRoot(option map[string]json.RawMessage) bool {
+	return string(option["targetpw"]) == "true" || string(option["rootpw"]) == "true"
 }
 
 func (r *reader) unclearRules(specs []spec) {

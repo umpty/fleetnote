@@ -27,13 +27,13 @@ The script only collects. Everything that needs thought happens here, in Go, whe
 
 ## Concurrency
 
-One goroutine for each server, at most `--parallel` of them at work. Each owns its `ssh` process and its result. The main goroutine waits for all. A signal cancels the context, and every `ssh` is ended with all processes that it started.
+One goroutine for each server, at most `--parallel` of them at work. Each owns its `ssh` process and its result. It reads the answer, judges it, compares it and writes it in every form once, within a time of its own. When that takes too long or brings out a mistake of the program, the report says so about this server and goes on. The main goroutine waits for all. A signal cancels the context, and every `ssh` is ended with all processes that it started.
 
 ## Data
 
-**The answer of a server.** The script starts with `mark=`, a random word that is new for every connection. The answer consists of lines that start with this mark: `=` begins a section, `>` a part of it, and `!` names something that could not be read. A section counts only when another one follows it, so a broken connection never leaves half a list that looks whole.
+**The answer of a server.** The script starts with `mark=`, a random word that is new for every connection. The answer consists of lines that start with this mark: `=` begins a section, `>` a part of it, and `.` ends a part with the exit code of what wrote it and the most bytes that it may have. A section counts only when another one follows it, and a part only when it has an end, a good code and room left. So neither a broken connection, nor a program that failed in front of a pipe, nor a list that was cut off looks whole.
 
-**The last answers** are in `$XDG_STATE_HOME/fleetnote/answers`, one JSON file for each server, readable by the owner only. The name of a file is a hash of the name of the server and the path of the configuration of ssh. Each file holds the version of its format. One that is damaged or of another version is reported and replaced. Only complete answers are kept, so that a broken connection hides no change.
+**The last answers** are in `$XDG_STATE_HOME/fleetnote/answers`, one JSON file for each server, readable by the owner only. The name of a file is a hash of the name of the server and the path of the configuration of ssh. Each file holds the version of its format, now 2. One that is damaged or of another version is reported and replaced. Beside them lies `secret`, 32 random bytes. The arguments of jobs, the options of keys and the rules for sudo are kept as HMAC-SHA256 with this secret, because they can hold a password. Only complete answers are kept, so that a broken connection hides no change.
 
 **The JSON of a report** is described in [json.md](json.md).
 
@@ -53,12 +53,16 @@ One goroutine for each server, at most `--parallel` of them at work. Each owns i
 |---|---|---|---|---|
 | The machine and the terminal of the user | The answer of a server and the messages of ssh | Server to user | Escape codes, reversed or invisible text, HTML | Every text is cleaned where it is read. Control characters, invisible ones and those that turn the direction are shown as their code. The page is made by a template that escapes, holds no script, and has a policy that forbids scripts and connections |
 | The report | Files on this machine | Other users of this machine | Reading what is known about the servers | The page and the last answers can be read by their owner only, also when an older file was open to others |
-| The other servers in the report | A server that is slow or never stops | Server to user | One server holds up the run or fills the memory | A time limit for each server, 16 MiB of answer, and 64 KiB of messages. ssh is ended with everything it started |
+| The other servers in the report | A server that is slow or never stops | Server to user | One server holds up the run or fills the memory | A time limit for each server and for the work on its answer, 16 MiB of answer, 20,000 rows of a list, and 64 KiB of messages. The largest answer of each kind takes under 2 seconds. ssh is ended with everything it started |
 | The facts | Files of users on the server, such as a crontab | User of the server to its report | Text that looks like another section | The mark is random for every connection |
 | Other servers | The name in the list | List to ssh | A name that is an option of ssh | Names that start with `-` or hold spaces or control characters are refused, and `--` stands before the name |
 | The keys of the user | The connection | Server to user | A server uses the forwarded agent, or an open port of the configuration | Forwarding of agent, display and ports is turned off for the connection to the server. A jump host gets what the configuration says, as with `ssh` |
 | The identity of a server | The host key | Network | Somebody in between | The options about host keys are never set, so ssh refuses as it does for the user. Without a terminal no question can be answered by accident, also not that of a jump host |
-| The server | The script | User to server | A change of the server | Only commands that read, with their caches and logs turned off. The lab compares the files of the server before and after |
+| The other servers in the report | The answer of a server | Server to user | An answer that brings out a mistake of the program | Each server is read, compared and written on its own first, and a panic is told as a failure of that server. A fuzzer runs over the whole way for 35 minutes each week |
+| The server | The script | User to server | A change of the server | Only commands that read, with their caches and logs turned off. The lab compares every file, process and service of the server before and after, and fails on what is not on a short list with reasons |
+| The server | A socket that starts a service when it is touched | User to server | A service that was stopped runs again | Whether a service runs is read from its control group. Docker, the message bus and ports that systemd holds are asked only when their service runs |
+| Files that only root may read | A path that a setting names, or a link in the home of a user | User of the server to root | A user makes root read a file of somebody else, or a pipe that never ends | One function opens every file. It follows links by hand, and one that a user made only to files of that user. It checks the open file: a regular one, small enough, within five seconds |
+| Passwords | The arguments of jobs, the options of keys | Server to the report and to what is stored | A password in the report, or a hash that can be tried | Only the first word of a command is shown, read the way a shell does, and nothing when that is not certain. Hashes are keyed with a secret of this machine |
 
 Out of scope:
 

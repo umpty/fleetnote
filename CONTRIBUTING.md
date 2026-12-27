@@ -24,7 +24,17 @@ LAB_IMAGE=debian:13 go test -tags lab -count 1 -v -run TestServer ./lab
 LAB_DISK=debian-13-genericcloud-amd64.qcow2 go test -tags lab -count 1 -v -run TestRestart ./lab
 ```
 
-`TestServer` builds a server from an image, `lab/setup.sh` puts something of every kind on it, and it is read as root and as an ordinary user. The files of the server are compared before and after. `TestRestart` starts an old image of a disk, reads it before and after its updates and a restart, and asks `needrestart` and `needs-restarting` as well. A change of `internal/probe/probe.sh` is not done before both are green.
+`TestServer` builds a server from an image, `lab/setup.sh` puts something of every kind on it, and it is read as root and as an ordinary user. After that it takes things away: mirrors, repositories, the way to systemd, the answer of a port. `TestEngines` has Docker stopped and Podman in its place. `TestRestart` starts an old image of a disk, reads it before and after its updates and a restart, runs containers on it, and asks `needrestart` and `needs-restarting` as well. A change of `internal/probe/probe.sh` is not done before all are green.
+
+Around each of these runs `leavesNothing` compares every file with its times, every process and every service. What may differ is in the list `allowed` in `lab/leaves_test.go`, each with its reason. A login may be on that list, a question of the script may not.
+
+`LAB_FLEETNOTE=/path/to/fleetnote` runs the lab with another version, to see that a new test fails on the old one.
+
+Everything that reads an answer is fuzzed together:
+
+```sh
+go test -run '^$' -fuzz FuzzReport -fuzzminimizetime 10x -fuzztime 5m ./internal/fleet
+```
 
 `SAMPLE=/tmp/sample.html go test ./internal/page` writes a page with hostile and very long content to look at.
 
