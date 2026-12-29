@@ -103,15 +103,13 @@ What could not be read is named, and never counted as none. That goes for a part
 
 Not looked at: timers that a user runs with `systemctl --user`, `at` jobs, firewalls, file systems on the network, containers that neither Docker nor Podman made, rules of polkit, and the accounts of a directory such as LDAP. Named and not read are rules for `doas`, netgroups, keys that a program hands out, logins with Kerberos or signed keys, other SSH servers than OpenSSH, settings that hold for some addresses or ports only, keys in a path with a space, and settings of certificates with a variable in them.
 
-The settings of nginx are tested with nginx running. Those of Apache, HAProxy, Caddy, Postfix and Dovecot are tested as files in the forms that their manuals show.
-
 Compared with the last time are the release and the kernel, restarts, updates, certificates, failed services, jobs with their arguments and scripts with their contents, disks, containers with their image, ports with their addresses and programs, and users with their keys, the limits of these, their rights and their ways in over SSH. What a timer starts, and the settings of a container, are not compared.
 
-Updates are read with apt, dnf, apk and pacman. Every other Linux is read without them. It is tested on Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Rocky Linux 9, CentOS Stream 10, Fedora 44, Amazon Linux 2023, Alpine 3.20 to 3.25, Arch and openSUSE Leap 16.
+Updates are read with apt, dnf, apk and pacman. Every other Linux is read without them. It supports Debian 11 to 13, Ubuntu 22.04 to 26.04, AlmaLinux 8 to 10, Rocky Linux 9, CentOS Stream 10, Fedora 44, Amazon Linux 2023, Alpine 3.20 to 3.25, Arch and openSUSE Leap 16.
 
 ### What it does on a server
 
-It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and leaves alone what would start by a question: Docker when it does not run, and a port where systemd, inetd or their kind wait to start a service. The lab compares every file, process and service of a server before and after a run.
+It sends one shell script, which `fleetnote --show-script` prints. The script only reads. It writes no file, asks no mirror, never uses sudo, and leaves alone what would start by a question: Docker when it does not run, and a port where systemd, inetd or their kind wait to start a service.
 
 A run can still leave something, or have to wait. The login is recorded like any other. The certificate check opens connections from the server to its own ports, which Postfix, Dovecot and HAProxy can write in their log. When one of these passes the connection on to a port where systemd waits, the service there starts, as it does for everybody who connects. As root, `rpm` touches its lock files where its database is closed to others. Where a file system over the network hangs, a question to it stays until it answers.
 
